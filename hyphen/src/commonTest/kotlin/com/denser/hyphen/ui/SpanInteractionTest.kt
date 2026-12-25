@@ -348,23 +348,15 @@ class SpanInteractionTest {
     fun `hyphenInteractions DSL builds expected configuration`() {
         val config = hyphenInteractions {
             hoverDelayMillis = 200L
-            links {
-                defaultUi = false
-                onTap = { true }
-                onFollow = {}
-            }
-            mentions {
-                onLongPress = { true }
-            }
-            inlineCode {
-                onLongPress = { it.copyCode(); true }
-            }
-            passthrough {
-                onTap = { it.kind == PassthroughKind.Image }
-            }
-            other {
-                onTap = { false }
-            }
+            links = links.copy(
+                defaultUi = false,
+                onTap = { true },
+                onFollow = {},
+            )
+            mentions = mentions.copy(onLongPress = { true })
+            inlineCode = inlineCode.copy(onLongPress = { it.copyCode(); true })
+            passthrough = passthrough.copy(onTap = { it.kind == PassthroughKind.Image })
+            other = other.copy(onTap = { false })
             onEvent = { false }
         }
 

@@ -1,26 +1,54 @@
 package com.denser.hyphen.ui.style
 
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
+
+@DslMarker
+annotation class HyphenStylesDsl
+
+/**
+ * Rounded background pill drawn behind inline spans (highlight, inline code, mentions).
+ *
+ * When a pill is configured on a style group, any `background` on the accompanying [SpanStyle]
+ * is cleared so the rectangular text highlight does not draw over the rounded pill.
+ *
+ * @property backgroundColor Fill color of the rounded pill.
+ * @property cornerRadius Corner radius in text units.
+ * @property horizontalPadding Extra horizontal outset beyond the span glyphs.
+ * @property verticalPadding Extra vertical outset beyond the line box.
+ */
+@Immutable
+data class PillStyle(
+    val backgroundColor: Color,
+    val cornerRadius: TextUnit = 4.sp,
+    val horizontalPadding: TextUnit = 1.5.sp,
+    val verticalPadding: TextUnit = 1.sp,
+)
 
 /**
  * Visual style applied to the prefix marker and content text of a list item.
  *
- * Used for [HyphenStyleConfig.bulletListStyle] and [HyphenStyleConfig.orderedListStyle].
- * Checkboxes do not use this type — see [HyphenStyleConfig.checkboxCheckedStyle].
+ * Used for [ListStyles.bullet] and [ListStyles.ordered].
+ * Checkboxes do not use this type — see [ListStyles.checkboxChecked] and [ListStyles.checkboxUnchecked].
  *
- * @property prefixStyle [SpanStyle] applied to the marker (e.g. `- `, `1.`).
- *   Defaults to `null` (inherits base [androidx.compose.ui.text.TextStyle]).
+ * @property prefixStyle [SpanStyle] applied to the marker (e.g. `- `, `1. `).
+ *   Defaults to `null` (inherits the editor's base text style).
  * @property contentStyle [SpanStyle] applied to the text after the marker.
- *   Defaults to `null` (inherits base [androidx.compose.ui.text.TextStyle]).
+ *   Defaults to `null` (inherits the editor's base text style).
  */
 @Immutable
 data class ListItemStyle(
@@ -29,114 +57,292 @@ data class ListItemStyle(
 )
 
 /**
- * Visual configuration for the Hyphen editor's inline and block formatting styles.
+ * Visual styles for inline Markdown formatting.
  *
- * **Checkbox Rendering**
- *
- * Checkboxes are rendered using a native Material3 [androidx.compose.material3.Checkbox]
- * widget overlaid on the editor at the line start. The raw Markdown prefix (`- [ ] ` or `- [x] `)
- * is internally collapsed so it does not interfere with text layout.
- *
- * Use [checkboxCheckedStyle] and [checkboxUncheckedStyle] to style the **label text** of the
- * checkbox item (e.g., adding a strikethrough to checked items).
- *
- * ```kotlin
- * HyphenBasicTextEditor(
- *     state = state,
- *     styleConfig = HyphenStyleConfig(
- *         checkboxCheckedStyle = SpanStyle(
- *             textDecoration = TextDecoration.LineThrough,
- *             color = Color.Gray,
- *         ),
- *     ),
- * )
- * ```
- *
- * @property boldStyle Applied to [com.denser.hyphen.model.MarkupStyle.Bold] spans.
- * @property italicStyle Applied to [com.denser.hyphen.model.MarkupStyle.Italic] spans.
- * @property underlineStyle Applied to [com.denser.hyphen.model.MarkupStyle.Underline] spans.
- * @property strikethroughStyle Applied to [com.denser.hyphen.model.MarkupStyle.Strikethrough] spans.
- * @property highlightStyle Applied to [com.denser.hyphen.model.MarkupStyle.Highlight] spans.
- * @property inlineCodeStyle Applied to [com.denser.hyphen.model.MarkupStyle.InlineCode] spans.
- * @property blockquoteTextStyle Applied to [com.denser.hyphen.model.MarkupStyle.Blockquote] spans.
- * @property bulletListStyle Controls bullet list item appearance (prefix + content).
- * @property orderedListStyle Controls ordered list item appearance (prefix + content).
- * @property checkboxCheckedStyle [SpanStyle] applied to the **label text** of checked
- *   items. Defaults to [TextDecoration.LineThrough]. Set to `null` to disable formatting.
- * @property checkboxUncheckedStyle [SpanStyle] applied to the **label text** of unchecked
- *   items. Defaults to `null`.
- * @property h1Style Applied to [com.denser.hyphen.model.MarkupStyle.H1] spans.
- * @property h2Style Applied to [com.denser.hyphen.model.MarkupStyle.H2] spans.
- * @property h3Style Applied to [com.denser.hyphen.model.MarkupStyle.H3] spans.
- * @property h4Style Applied to [com.denser.hyphen.model.MarkupStyle.H4] spans.
- * @property h5Style Applied to [com.denser.hyphen.model.MarkupStyle.H5] spans.
- * @property h6Style Applied to [com.denser.hyphen.model.MarkupStyle.H6] spans.
- * @property linkStyle Applied to [com.denser.hyphen.model.MarkupStyle.Link] spans.
- * @property mentionStyle Default [SpanStyle] applied to [com.denser.hyphen.model.MarkupStyle.Mention] spans.
- * @property mentionStyles Map of specific [SpanStyle] overrides for different mention schemes (e.g., "user", "tag").
+ * @property bold Applied to [com.denser.hyphen.model.MarkupStyle.Bold] spans.
+ * @property italic Applied to [com.denser.hyphen.model.MarkupStyle.Italic] spans.
+ * @property underline Applied to [com.denser.hyphen.model.MarkupStyle.Underline] spans.
+ * @property strikethrough Applied to [com.denser.hyphen.model.MarkupStyle.Strikethrough] spans.
+ * @property highlight Applied to [com.denser.hyphen.model.MarkupStyle.Highlight] spans.
+ * @property highlightPill Optional rounded pill drawn behind highlights; overrides [highlight]'s background.
  */
 @Immutable
-data class HyphenStyleConfig(
-    val boldStyle: SpanStyle = SpanStyle(fontWeight = FontWeight.Bold),
-    val italicStyle: SpanStyle = SpanStyle(fontStyle = FontStyle.Italic),
-    val underlineStyle: SpanStyle = SpanStyle(textDecoration = TextDecoration.Underline),
-    val strikethroughStyle: SpanStyle = SpanStyle(textDecoration = TextDecoration.LineThrough),
-    val highlightStyle: SpanStyle = SpanStyle(background = Color(0xFFFFEB3B).copy(alpha = 0.4f)),
-    val inlineCodeStyle: SpanStyle = SpanStyle(
-        background = Color.Gray.copy(alpha = 0.15f),
-        fontFamily = FontFamily.Monospace,
-    ),
-    val blockquoteTextStyle: SpanStyle = SpanStyle(
-        color = Color.Gray,
-    ),
-    val bulletListStyle: ListItemStyle = ListItemStyle(),
-    val orderedListStyle: ListItemStyle = ListItemStyle(),
-    val checkboxCheckedStyle: SpanStyle? = SpanStyle(
-        textDecoration = TextDecoration.LineThrough,
-    ),
-    val checkboxUncheckedStyle: SpanStyle? = null,
-    val h1Style: SpanStyle = SpanStyle(fontSize = 24.sp, fontWeight = FontWeight.Bold),
-    val h2Style: SpanStyle = SpanStyle(fontSize = 22.sp, fontWeight = FontWeight.Bold),
-    val h3Style: SpanStyle = SpanStyle(fontSize = 20.sp, fontWeight = FontWeight.Bold),
-    val h4Style: SpanStyle = SpanStyle(fontSize = 18.sp, fontWeight = FontWeight.Bold),
-    val h5Style: SpanStyle = SpanStyle(fontSize = 17.sp, fontWeight = FontWeight.Bold),
-    val h6Style: SpanStyle = SpanStyle(fontSize = 16.sp, fontWeight = FontWeight.Bold),
-    val linkStyle: SpanStyle = SpanStyle(
-        color = Color.Blue,
-        textDecoration = TextDecoration.Underline,
-    ),
-    /**
-     * Applied to [com.denser.hyphen.model.MarkupStyle.Mention] spans. Defaults to a blue,
-     * medium-weight style. Use [mentionStyles] to override this for specific schemes.
-     */
-    val mentionStyle: SpanStyle = SpanStyle(
-        color = Color(0xFF1976D2),
-        fontWeight = FontWeight.Medium,
-    ),
+data class InlineStyles(
+    val bold: SpanStyle = SpanStyle(fontWeight = FontWeight.Bold),
+    val italic: SpanStyle = SpanStyle(fontStyle = FontStyle.Italic),
+    val underline: SpanStyle = SpanStyle(textDecoration = TextDecoration.Underline),
+    val strikethrough: SpanStyle = SpanStyle(textDecoration = TextDecoration.LineThrough),
+    val highlight: SpanStyle = SpanStyle(),
+    val highlightPill: PillStyle? = null,
+)
 
-    /**
-     * Map of mention schemes (e.g., "user", "tag") to their specific [SpanStyle].
-     * If a scheme is not present in this map, it falls back to [mentionStyle].
-     */
-    val mentionStyles: Map<String, SpanStyle> = emptyMap(),
-    val blockquoteStyle: BlockquoteStyle = BlockquoteStyle(),
-    val indentSpaces: Int = 2,
+/**
+ * Visual styles for ATX headings (`H1`–`H6`). Defaults use relative `em` sizes so headings
+ * scale proportionally with the editor's base `textStyle.fontSize`.
+ */
+@Immutable
+data class HeadingStyles(
+    val h1: SpanStyle = SpanStyle(fontSize = 1.4.em, fontWeight = FontWeight.Bold),
+    val h2: SpanStyle = SpanStyle(fontSize = 1.27.em, fontWeight = FontWeight.Bold),
+    val h3: SpanStyle = SpanStyle(fontSize = 1.13.em, fontWeight = FontWeight.Bold),
+    val h4: SpanStyle = SpanStyle(fontSize = 1.0.em, fontWeight = FontWeight.Bold),
+    val h5: SpanStyle = SpanStyle(fontSize = 1.0.em, fontWeight = FontWeight.Bold),
+    val h6: SpanStyle = SpanStyle(fontSize = 1.0.em, fontWeight = FontWeight.Bold),
+)
+
+/**
+ * Visual configuration for inline code spans and fenced code blocks.
+ *
+ * @property inlineStyle Applied to [com.denser.hyphen.model.MarkupStyle.InlineCode] spans.
+ * @property inlinePill Optional rounded pill drawn behind inline code; overrides [inlineStyle]'s background.
+ * @property blockStyle Base [SpanStyle] applied across fenced code blocks.
+ * @property blockBackground Rounded card fill drawn behind fenced code blocks in multiline mode;
+ *   set to [Color.Transparent] to disable the card background.
+ * @property blockCornerRadius Corner radius of the fenced code card.
+ */
+@Immutable
+data class CodeStyles(
+    val inlineStyle: SpanStyle = SpanStyle(fontFamily = FontFamily.Monospace),
+    val inlinePill: PillStyle? = null,
+    val blockStyle: SpanStyle = SpanStyle(fontFamily = FontFamily.Monospace),
+    val blockBackground: Color = Color.Transparent,
+    val blockCornerRadius: TextUnit = 8.sp,
 )
 
 /**
  * Visual configuration for blockquotes.
  *
- * @property backgroundColor Color of the blockquote highlight block.
- * @property borderColor Color of the thick border on the left.
- * @property borderWidth Thickness of the left border.
- * @property cornerRadius Corner radius of the blockquote highlight background.
- * @property borderCornerRadius Corner radius of the thick border.
+ * The vertical bar and optional background extend into the editor's `horizontalPadding` gutter
+ * (mirrored in RTL) so they never overlap quote text.
+ *
+ * @property textStyle Applied to [com.denser.hyphen.model.MarkupStyle.Blockquote] text.
+ * @property barColor Color of the vertical indicator bar.
+ * @property barWidth Thickness of the vertical indicator bar.
+ * @property barCornerRadius Corner radius of the vertical indicator bar.
+ * @property backgroundColor Optional rounded highlight behind blockquote lines; set to [Color.Transparent] to disable.
+ * @property cornerRadius Corner radius of the background highlight.
  */
 @Immutable
 data class BlockquoteStyle(
+    val textStyle: SpanStyle = SpanStyle(),
+    val barColor: Color = Color.Gray.copy(alpha = 0.4f),
+    val barWidth: Dp = 4.dp,
+    val barCornerRadius: Dp = 2.dp,
     val backgroundColor: Color = Color.Gray.copy(alpha = 0.08f),
-    val borderColor: Color = Color.Gray.copy(alpha = 0.4f),
-    val borderWidth: Dp = 4.dp,
     val cornerRadius: Dp = 4.dp,
-    val borderCornerRadius: Dp = 2.dp,
 )
+
+/**
+ * Visual configuration for bullet lists, ordered lists, and checklists.
+ *
+ * Checkboxes render as native Material 3 widgets overlaid at the line start with scroll-safe
+ * tap handling; [checkboxChecked] and [checkboxUnchecked] style only their **label text**.
+ *
+ * @property bullet Prefix/content styling for bullet list items.
+ * @property ordered Prefix/content styling for ordered list items.
+ * @property checkboxChecked Label text style for checked items, or `null` to leave unstyled.
+ * @property checkboxUnchecked Label text style for unchecked items, or `null` to leave unstyled.
+ */
+@Immutable
+data class ListStyles(
+    val bullet: ListItemStyle = ListItemStyle(),
+    val ordered: ListItemStyle = ListItemStyle(),
+    val checkboxChecked: SpanStyle? = SpanStyle(textDecoration = TextDecoration.LineThrough),
+    val checkboxUnchecked: SpanStyle? = null,
+)
+
+/**
+ * Visual configuration for horizontal rules (`---`, `***`, `___`).
+ */
+@Immutable
+data class DividerStyle(
+    val color: Color = Color.Gray,
+    val thickness: Dp = 2.dp,
+    val revealedTextColor: Color = Color.Gray,
+)
+
+/**
+ * Visual styles for [com.denser.hyphen.model.MarkupStyle.Mention] spans.
+ *
+ * Scheme-specific lookups fall back to [default] and [defaultPill]. Explicitly mapping a scheme
+ * to `null` in [pillsByScheme] disables the pill for that scheme even when [defaultPill] is set.
+ *
+ * @property default Fallback text style when a mention's scheme is absent from [byScheme].
+ * @property defaultPill Fallback rounded pill when a mention's scheme is absent from [pillsByScheme].
+ * @property byScheme Per-scheme text style overrides (e.g. `"user"`, `"tag"`, `"var"`).
+ * @property pillsByScheme Per-scheme pill overrides (or `null` to suppress the pill for a scheme).
+ */
+@Immutable
+data class MentionStyles(
+    val default: SpanStyle = SpanStyle(fontWeight = FontWeight.Medium),
+    val defaultPill: PillStyle? = null,
+    val byScheme: Map<String, SpanStyle> = emptyMap(),
+    val pillsByScheme: Map<String, PillStyle?> = emptyMap(),
+)
+
+/**
+ * Color palette used by [HyphenStyleConfig.fromColors], [HyphenStyleConfig.light],
+ * [HyphenStyleConfig.dark], and [HyphenStyleConfig.system].
+ */
+@Immutable
+data class HyphenThemeColors(
+    val marker: Color,
+    val link: Color,
+    val mention: Color,
+    val strikethrough: Color,
+    val highlightPill: Color,
+    val codeBackground: Color,
+    val blockquoteText: Color,
+    val divider: Color,
+    val heading: Color,
+    val blockquoteBar: Color = Color.Gray.copy(alpha = 0.4f),
+    val blockquoteBackground: Color = Color.Gray.copy(alpha = 0.08f),
+) {
+    companion object {
+        /** Default light-mode palette. */
+        val Light = HyphenThemeColors(
+            marker = Color(0xFF57606A),
+            link = Color(0xFF0969DA),
+            mention = Color(0xFF1976D2),
+            strikethrough = Color(0xFF6E7781),
+            highlightPill = Color(0x66FFEB3B),
+            codeBackground = Color(0x33AFB8C1),
+            blockquoteText = Color(0xFF59636E),
+            divider = Color(0xFF57606A),
+            heading = Color(0xFF1F2328),
+        )
+
+        /** Default dark-mode palette. */
+        val Dark = HyphenThemeColors(
+            marker = Color(0xFF7D8590),
+            link = Color(0xFF2F81F7),
+            mention = Color(0xFF58A6FF),
+            strikethrough = Color(0xFF8B949E),
+            highlightPill = Color(0x47F2CC60),
+            codeBackground = Color(0x666E7681),
+            blockquoteText = Color(0xFF8D96A0),
+            divider = Color(0xFF7D8590),
+            heading = Color(0xFFE6EDF3),
+        )
+    }
+}
+
+/**
+ * Visual configuration for inline and block Markdown styles in Hyphen editors.
+ *
+ * Prefer [system], [light], [dark], or [fromColors] with the flat `@HyphenStylesDsl` builder:
+ *
+ * ```kotlin
+ * HyphenBasicTextEditor(
+ *     state = state,
+ *     styleConfig = HyphenStyleConfig.system {
+ *         code = code.copy(showLanguagePicker = true, highlighter = myHighlighter)
+ *         indentSpaces = 4
+ *         link = SpanStyle(color = Color(0xFF0969DA), textDecoration = TextDecoration.Underline)
+ *     },
+ * )
+ * ```
+ *
+ * @property inline Inline text styles (bold, italic, underline, strikethrough, highlight).
+ * @property headings Styles for `H1`–`H6`.
+ * @property code Inline code and fenced code block styling, chrome flags, and [CodeHighlighter].
+ * @property blockquote Blockquote text, bar, and optional background highlight.
+ * @property lists Bullet/ordered list and checkbox label styling.
+ * @property divider Horizontal rule styling.
+ * @property link Applied to [com.denser.hyphen.model.MarkupStyle.Link] spans.
+ * @property mentions Default and per-scheme mention text and pill styling.
+ * @property indentSpaces Number of spaces inserted/removed per `Tab` / `Shift+Tab` indent step on any line.
+ */
+@Immutable
+data class HyphenStyleConfig(
+    val inline: InlineStyles = InlineStyles(),
+    val headings: HeadingStyles = HeadingStyles(),
+    val code: CodeStyles = CodeStyles(),
+    val blockquote: BlockquoteStyle = BlockquoteStyle(),
+    val lists: ListStyles = ListStyles(),
+    val divider: DividerStyle = DividerStyle(),
+    val link: SpanStyle = SpanStyle(textDecoration = TextDecoration.Underline),
+    val mentions: MentionStyles = MentionStyles(),
+    val indentSpaces: Int = 2,
+) {
+    companion object {
+        /** Default language list shown in [com.denser.hyphen.ui.code.CodeLanguagePicker]. */
+        val DefaultCodeLanguages: List<String> = listOf(
+            "plain", "kotlin", "java", "python", "javascript", "typescript",
+            "json", "yaml", "xml", "html", "css", "sql", "bash", "markdown",
+            "go", "rust", "c", "cpp", "swift",
+        )
+
+        /** Builds a [HyphenStyleConfig] from [colors], applying optional DSL [overrides]. */
+        fun fromColors(
+            colors: HyphenThemeColors,
+            overrides: (HyphenStyleConfigBuilder.() -> Unit)? = null,
+        ): HyphenStyleConfig {
+            fun heading(size: TextUnit) = SpanStyle(fontSize = size, fontWeight = FontWeight.Bold, color = colors.heading)
+            val base = HyphenStyleConfig(
+                inline = InlineStyles(
+                    strikethrough = SpanStyle(color = colors.strikethrough, textDecoration = TextDecoration.LineThrough),
+                    highlightPill = PillStyle(backgroundColor = colors.highlightPill),
+                ),
+                headings = HeadingStyles(
+                    h1 = heading(1.4.em),
+                    h2 = heading(1.27.em),
+                    h3 = heading(1.13.em),
+                    h4 = heading(1.0.em),
+                    h5 = heading(1.0.em),
+                    h6 = heading(1.0.em),
+                ),
+                code = CodeStyles(
+                    inlinePill = PillStyle(backgroundColor = colors.codeBackground),
+                    blockBackground = colors.codeBackground,
+                ),
+                blockquote = BlockquoteStyle(
+                    textStyle = SpanStyle(color = colors.blockquoteText),
+                    barColor = colors.blockquoteBar,
+                    backgroundColor = colors.blockquoteBackground,
+                ),
+                lists = ListStyles(
+                    checkboxChecked = SpanStyle(color = colors.strikethrough, textDecoration = TextDecoration.LineThrough),
+                ),
+                divider = DividerStyle(color = colors.divider, revealedTextColor = colors.marker),
+                link = SpanStyle(color = colors.link, textDecoration = TextDecoration.Underline),
+                mentions = MentionStyles(
+                    default = SpanStyle(color = colors.mention, fontWeight = FontWeight.Medium),
+                ),
+            )
+            return if (overrides == null) base else HyphenStyleConfigBuilder(base).apply(overrides).build()
+        }
+
+        /** Returns the default light-mode [HyphenStyleConfig] with optional DSL [overrides]. */
+        fun light(overrides: (HyphenStyleConfigBuilder.() -> Unit)? = null): HyphenStyleConfig =
+            fromColors(HyphenThemeColors.Light, overrides)
+
+        /** Returns the default dark-mode [HyphenStyleConfig] with optional DSL [overrides]. */
+        fun dark(overrides: (HyphenStyleConfigBuilder.() -> Unit)? = null): HyphenStyleConfig =
+            fromColors(HyphenThemeColors.Dark, overrides)
+
+        /** Returns [dark] or [light] based on [isSystemInDarkTheme], with optional DSL [overrides]. */
+        @Composable
+        @ReadOnlyComposable
+        fun system(overrides: (HyphenStyleConfigBuilder.() -> Unit)? = null): HyphenStyleConfig =
+            if (isSystemInDarkTheme()) dark(overrides) else light(overrides)
+    }
+}
+
+/** Flat `@HyphenStylesDsl` builder for overriding groups on a base [HyphenStyleConfig] via `copy(...)`. */
+@HyphenStylesDsl
+class HyphenStyleConfigBuilder internal constructor(base: HyphenStyleConfig) {
+    var inline: InlineStyles = base.inline
+    var headings: HeadingStyles = base.headings
+    var code: CodeStyles = base.code
+    var blockquote: BlockquoteStyle = base.blockquote
+    var lists: ListStyles = base.lists
+    var divider: DividerStyle = base.divider
+    var link: SpanStyle = base.link
+    var mentions: MentionStyles = base.mentions
+    var indentSpaces: Int = base.indentSpaces
+
+    internal fun build() = HyphenStyleConfig(
+        inline, headings, code, blockquote, lists, divider, link, mentions, indentSpaces,
+    )
+}

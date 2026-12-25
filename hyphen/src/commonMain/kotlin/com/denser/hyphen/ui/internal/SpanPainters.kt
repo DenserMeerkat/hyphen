@@ -1,0 +1,279 @@
+package com.denser.hyphen.ui.internal
+
+import androidx.compose.foundation.ScrollState
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Fill
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.style.ResolvedTextDirection
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+/** Extra draw padding outside the inner text layout box, used to expand `clipRect` safely. */
+internal class DrawSlop(
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float,
+) {
+    companion object {
+        val Zero = DrawSlop(0f, 0f, 0f, 0f)
+    }
+}
+
+/**
+ * Draws background/chrome shapes behind text inside [drawSpanPainters].
+ * Coordinates are translated to the inner text origin (`contentPaddingPx` from the outer edge).
+ */
+internal interface HyphenSpanPainter {
+    val range: TextRange
+    fun DrawScope.draw(layoutResult: TextLayoutResult, sharedPath: Path, contentPaddingPx: Float = 0f)
+    fun DrawScope.drawSlop(contentPaddingPx: Float = 0f): DrawSlop = DrawSlop.Zero
+}
+
+internal class SpanPainterHolder {
+    var painters: List<HyphenSpanPainter> = emptyList()
+    val sharedPath: Path = Path()
+}
+
+internal class RoundedCornerSpanPainter(
+    override val range: TextRange,
+    private val backgroundColor: Color,
+    private val cornerRadius: TextUnit,
+    private val horizontalPadding: TextUnit = 0.sp,
+    private val verticalPadding: TextUnit = 0.sp,
+    private val fullParagraph: Boolean = false,
+) : HyphenSpanPainter {
+
+    override fun DrawScope.draw(layoutResult: TextLayoutResult, sharedPath: Path, contentPaddingPx: Float) {
+        val textLen = layoutResult.layoutInput.text.length
+        if (textLen == 0) return
+        val start = range.start.coerceIn(0, textLen - 1)
+        val end = range.end.coerceIn(start, textLen)
+        if (start >= end) return
+
+        val radius = CornerRadius(cornerRadius.toPx())
+        val hPad = horizontalPadding.toPx()
+        val vPad = verticalPadding.toPx()
+
+        if (fullParagraph) {
+            val startLine = layoutResult.getLineForOffset(start)
+            val endLine = layoutResult.getLineForOffset((end - 1).coerceAtLeast(start))
+            val top = layoutResult.getLineTop(startLine) - vPad
+            val bottom = layoutResult.getLineBottom(endLine) + vPad
+            sharedPath.rewind()
+            sharedPath.addRoundRect(
+                RoundRect(
+                    rect = Rect(-hPad, top, layoutResult.size.width.toFloat() + hPad, bottom),
+                    cornerRadius = radius,
+                )
+            )
+            drawPath(sharedPath, backgroundColor, style = Fill)
+            return
+        }
+
+        val boxes = computeSpanLineBoxes(layoutResult, start, end)
+        for (i in boxes.indices) {
+            val box = boxes[i]
+            sharedPath.rewind()
+            sharedPath.addRoundRect(
+                RoundRect(
+                    rect = Rect(
+                        left = box.left - hPad,
+                        top = box.top - vPad,
+                        right = box.right + hPad,
+                        bottom = box.bottom + vPad,
+                    ),
+                    topLeft = if (i == 0) radius else CornerRadius.Zero,
+                    bottomLeft = if (i == 0) radius else CornerRadius.Zero,
+                    topRight = if (i == boxes.lastIndex) radius else CornerRadius.Zero,
+                    bottomRight = if (i == boxes.lastIndex) radius else CornerRadius.Zero,
+                )
+            )
+            drawPath(sharedPath, backgroundColor, style = Fill)
+        }
+    }
+
+    override fun DrawScope.drawSlop(contentPaddingPx: Float): DrawSlop {
+        val h = horizontalPadding.toPx()
+        val v = verticalPadding.toPx()
+        return DrawSlop(left = h, top = v, right = h, bottom = v)
+    }
+}
+
+/**
+ * Draws a blockquote indicator bar in the start `horizontalPadding` gutter (mirrored in RTL)
+ * and an optional background extending symmetrically into both horizontal gutters.
+ */
+internal class BlockQuoteSpanPainter(
+    override val range: TextRange,
+    private val barColor: Color,
+    private val barWidth: Dp,
+    private val barCornerRadius: Dp,
+    private val backgroundColor: Color,
+    private val backgroundCornerRadius: Dp,
+) : HyphenSpanPainter {
+
+    override fun DrawScope.draw(layoutResult: TextLayoutResult, sharedPath: Path, contentPaddingPx: Float) {
+        val textLen = layoutResult.layoutInput.text.length
+        if (textLen == 0) return
+        val start = range.start.coerceIn(0, textLen - 1)
+        val end = range.end.coerceIn(start, textLen)
+        val startLine = layoutResult.getLineForOffset(start)
+        val endLine = layoutResult.getLineForOffset((end - 1).coerceAtLeast(start))
+
+        val top = layoutResult.getLineTop(startLine)
+        val bottom = layoutResult.getLineBottom(endLine)
+        val height = (bottom - top).coerceAtLeast(0f)
+        val width = layoutResult.size.width.toFloat()
+        val isRtl = layoutResult.getParagraphDirection(start) == ResolvedTextDirection.Rtl
+
+        if (backgroundColor != Color.Transparent) {
+            val bgRadius = backgroundCornerRadius.toPx()
+            drawRoundRect(
+                color = backgroundColor,
+                topLeft = Offset(-contentPaddingPx, top),
+                size = Size(width + contentPaddingPx * 2f, height),
+                cornerRadius = CornerRadius(bgRadius, bgRadius),
+            )
+        }
+
+        val bw = barWidth.toPx()
+        val br = barCornerRadius.toPx()
+        val barX = if (isRtl) (width + contentPaddingPx - bw).coerceAtLeast(0f) else -contentPaddingPx
+        drawRoundRect(
+            color = barColor,
+            topLeft = Offset(barX, top),
+            size = Size(bw, height),
+            cornerRadius = CornerRadius(br, br),
+        )
+    }
+
+    override fun DrawScope.drawSlop(contentPaddingPx: Float): DrawSlop =
+        DrawSlop(left = contentPaddingPx, top = 0f, right = contentPaddingPx, bottom = 0f)
+}
+
+/** Viewport-culled `drawBehind` pass for all [HyphenSpanPainter]s emitted by the output transformation. */
+internal fun Modifier.drawSpanPainters(
+    holder: SpanPainterHolder,
+    textLayoutResult: () -> TextLayoutResult?,
+    scrollState: ScrollState,
+    horizontalPadding: Dp = 8.dp,
+    isSingleLine: Boolean = false,
+): Modifier = this.drawBehind {
+    val layout = textLayoutResult() ?: return@drawBehind
+    val painters = holder.painters
+    if (painters.isEmpty()) return@drawBehind
+    val textLen = layout.layoutInput.text.length
+    if (textLen == 0) return@drawBehind
+
+    val scrollX = if (isSingleLine) scrollState.value else 0
+    val scrollY = if (isSingleLine) 0 else scrollState.value
+    val visibleTop = scrollY.toFloat()
+    val visibleBottom = visibleTop + size.height
+    val contentLeft = horizontalPadding.toPx()
+    val contentRight = (size.width - contentLeft).coerceAtLeast(contentLeft)
+
+    for (i in painters.indices) {
+        val painter = painters[i]
+        val start = painter.range.start.coerceIn(0, textLen - 1)
+        val end = painter.range.end.coerceIn(start, textLen)
+        val startLine = layout.getLineForOffset(start)
+        val endLine = layout.getLineForOffset((end - 1).coerceAtLeast(start))
+        if (layout.getLineBottom(endLine) < visibleTop || layout.getLineTop(startLine) > visibleBottom) {
+            continue
+        }
+
+        val slop = with(painter) { drawSlop(contentLeft) }
+        clipRect(
+            left = (contentLeft - slop.left).coerceAtLeast(0f),
+            top = -slop.top,
+            right = (contentRight + slop.right).coerceAtMost(size.width),
+            bottom = size.height + slop.bottom,
+        ) {
+            translate(left = contentLeft - scrollX, top = -scrollY.toFloat()) {
+                with(painter) { draw(layout, holder.sharedPath, contentLeft) }
+            }
+        }
+    }
+}
+
+private fun DrawScope.computeSpanLineBoxes(
+    layoutResult: TextLayoutResult,
+    start: Int,
+    end: Int,
+): List<Rect> {
+    val firstLine = layoutResult.getLineForOffset(start)
+    val lastLine = layoutResult.getLineForOffset((end - 1).coerceAtLeast(start))
+    val result = ArrayList<Rect>(lastLine - firstLine + 1)
+
+    for (line in firstLine..lastLine) {
+        val lineStart = maxOf(start, layoutResult.getLineStart(line))
+        val lineEndExcl = minOf(end, layoutResult.getLineEnd(line, visibleEnd = true))
+        if (lineStart >= lineEndExcl) continue
+
+        val lastChar = (lineEndExcl - 1).coerceAtLeast(lineStart)
+        val startBox = layoutResult.getBoundingBox(lineStart)
+        val endBox = layoutResult.getBoundingBox(lastChar)
+        val left = minOf(startBox.left, endBox.left)
+        val right = maxOf(startBox.right, endBox.right)
+        val lineTop = layoutResult.getLineTop(line)
+        val lineBottom = layoutResult.getLineBottom(line)
+        val baseline = layoutResult.getLineBaseline(line)
+        val fontSizePx = resolveSpanFontSizePx(layoutResult, lineStart, lineEndExcl)
+        val top = if (fontSizePx != null) maxOf(lineTop, baseline - fontSizePx * 0.88f) else lineTop
+        val bottom = if (fontSizePx != null) minOf(lineBottom, baseline + fontSizePx * 0.24f) else lineBottom
+
+        if (lastChar - lineStart > 1 && layoutResult.getLineForOffset(lineStart) == layoutResult.getLineForOffset(lastChar)) {
+            var minX = left
+            var maxX = right
+            if (lastChar - lineStart <= 256) {
+                for (c in lineStart..lastChar) {
+                    val b = layoutResult.getBoundingBox(c)
+                    if (b.left < minX) minX = b.left
+                    if (b.right > maxX) maxX = b.right
+                }
+            }
+            if (maxX > minX) result += Rect(minX, top, maxX, bottom)
+        } else if (right > left) {
+            result += Rect(left, top, right, bottom)
+        }
+    }
+    return result
+}
+
+private fun DrawScope.resolveSpanFontSizePx(
+    layoutResult: TextLayoutResult,
+    start: Int,
+    end: Int,
+): Float? {
+    val baseSize = layoutResult.layoutInput.style.fontSize
+    val basePx = if (baseSize.isSp) baseSize.toPx() else null
+    var maxSpanPx: Float? = null
+    for (range in layoutResult.layoutInput.text.spanStyles) {
+        if (range.end <= start || range.start >= end) continue
+        val fs = range.item.fontSize
+        val px = when {
+            fs.isSp -> fs.toPx()
+            fs.isEm && basePx != null -> basePx * fs.value
+            else -> null
+        }
+        if (px != null && (maxSpanPx == null || px > maxSpanPx)) {
+            maxSpanPx = px
+        }
+    }
+    return maxSpanPx ?: basePx
+}

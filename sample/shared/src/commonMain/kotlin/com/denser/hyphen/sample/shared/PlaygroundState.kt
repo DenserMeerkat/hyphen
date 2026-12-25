@@ -5,10 +5,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.denser.hyphen.ui.style.BlockquoteStyle
 import com.denser.hyphen.ui.style.HyphenStyleConfig
 
 enum class EditorMode {
@@ -122,34 +123,25 @@ class PlaygroundState {
     var checkedGrayOut by mutableStateOf(true)
 
     // ── Style Builder ────────────────────────────────────────────────────────
-    fun buildStyleConfig(): HyphenStyleConfig {
-        val baseConfig = HyphenStyleConfig()
+    fun buildStyleConfig(): HyphenStyleConfig = HyphenStyleConfig.light {
+        inline = inline.copy(
+            bold = if (useBoldColorOverride) SpanStyle(fontWeight = FontWeight.Bold, color = boldColor) else inline.bold,
+            highlight = SpanStyle(background = highlightColor.copy(alpha = highlightAlpha)),
+            highlightPill = null,
+        )
 
-        return HyphenStyleConfig(
-            boldStyle = if (useBoldColorOverride) {
-                SpanStyle(fontWeight = FontWeight.Bold, color = boldColor)
-            } else {
-                baseConfig.boldStyle
-            },
+        code = code.copy(
+            inlineStyle = code.inlineStyle.copy(background = code.blockBackground.copy(alpha = inlineCodeBgAlpha)),
+            inlinePill = null,
+        )
 
-            highlightStyle = SpanStyle(
-                background = highlightColor.copy(alpha = highlightAlpha),
-            ),
+        link = SpanStyle(
+            color = linkColor,
+            textDecoration = if (linkUnderline) TextDecoration.Underline else TextDecoration.None,
+        )
 
-            inlineCodeStyle = baseConfig.inlineCodeStyle.copy(
-                background = baseConfig.inlineCodeStyle.background.copy(alpha = inlineCodeBgAlpha),
-            ),
-
-            linkStyle = SpanStyle(
-                color = linkColor,
-                textDecoration = if (linkUnderline) {
-                    androidx.compose.ui.text.style.TextDecoration.Underline
-                } else {
-                    androidx.compose.ui.text.style.TextDecoration.None
-                },
-            ),
-
-            mentionStyles = mapOf(
+        mentions = mentions.copy(
+            byScheme = mapOf(
                 "user" to SpanStyle(color = userMentionColor, fontWeight = FontWeight.SemiBold),
                 "tag" to SpanStyle(color = tagMentionColor, fontWeight = FontWeight.SemiBold),
                 "var" to SpanStyle(
@@ -158,65 +150,39 @@ class PlaygroundState {
                     fontWeight = FontWeight.Medium,
                 ),
             ),
-
-            h1Style = SpanStyle(
-                fontSize = h1Size.sp,
-                fontWeight = if (headingBold) FontWeight.Bold else FontWeight.Normal,
-            ),
-            h2Style = SpanStyle(
-                fontSize = h2Size.sp,
-                fontWeight = if (headingBold) FontWeight.Bold else FontWeight.Normal,
-            ),
-            h3Style = SpanStyle(
-                fontSize = h3Size.sp,
-                fontWeight = if (headingBold) FontWeight.Bold else FontWeight.Normal,
-            ),
-            h4Style = SpanStyle(
-                fontSize = h4Size.sp,
-                fontWeight = if (headingBold) FontWeight.SemiBold else FontWeight.Normal,
-            ),
-            h5Style = SpanStyle(
-                fontSize = h5Size.sp,
-                fontWeight = if (headingBold) FontWeight.SemiBold else FontWeight.Normal,
-            ),
-            h6Style = SpanStyle(
-                fontSize = h6Size.sp,
-                fontWeight = if (headingBold) FontWeight.SemiBold else FontWeight.Normal,
-            ),
-
-            blockquoteTextStyle = if (useBlockquoteTextColorOverride) {
-                SpanStyle(
-                    color = blockquoteTextColor,
-                    fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
-                )
-            } else {
-                SpanStyle(
-                    fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
-                )
-            },
-
-            blockquoteStyle = BlockquoteStyle(
-                backgroundColor = blockquoteBgColor.copy(alpha = blockquoteBgAlpha),
-                borderColor = blockquoteBorderColor.copy(alpha = blockquoteBorderAlpha),
-                borderWidth = blockquoteBorderWidth.dp,
-                cornerRadius = blockquoteCornerRadius.dp,
-            ),
-
-            checkboxCheckedStyle = SpanStyle(
-                textDecoration = if (checkedStrikethrough) {
-                    androidx.compose.ui.text.style.TextDecoration.LineThrough
-                } else {
-                    androidx.compose.ui.text.style.TextDecoration.None
-                },
-                color = if (checkedGrayOut) {
-                    Color.Gray
-                } else {
-                    Color.Unspecified
-                },
-            ),
-
-            indentSpaces = indentSpaces,
         )
+
+        val hWeight = if (headingBold) FontWeight.Bold else FontWeight.Normal
+        val hSubWeight = if (headingBold) FontWeight.SemiBold else FontWeight.Normal
+        headings = headings.copy(
+            h1 = headings.h1.copy(fontSize = h1Size.sp, fontWeight = hWeight),
+            h2 = headings.h2.copy(fontSize = h2Size.sp, fontWeight = hWeight),
+            h3 = headings.h3.copy(fontSize = h3Size.sp, fontWeight = hWeight),
+            h4 = headings.h4.copy(fontSize = h4Size.sp, fontWeight = hSubWeight),
+            h5 = headings.h5.copy(fontSize = h5Size.sp, fontWeight = hSubWeight),
+            h6 = headings.h6.copy(fontSize = h6Size.sp, fontWeight = hSubWeight),
+        )
+
+        blockquote = blockquote.copy(
+            textStyle = if (useBlockquoteTextColorOverride) {
+                SpanStyle(color = blockquoteTextColor, fontStyle = FontStyle.Italic)
+            } else {
+                SpanStyle(fontStyle = FontStyle.Italic)
+            },
+            backgroundColor = blockquoteBgColor.copy(alpha = blockquoteBgAlpha),
+            barColor = blockquoteBorderColor.copy(alpha = blockquoteBorderAlpha),
+            barWidth = blockquoteBorderWidth.dp,
+            cornerRadius = blockquoteCornerRadius.dp,
+        )
+
+        lists = lists.copy(
+            checkboxChecked = SpanStyle(
+                textDecoration = if (checkedStrikethrough) TextDecoration.LineThrough else TextDecoration.None,
+                color = if (checkedGrayOut) Color.Gray else Color.Unspecified,
+            ),
+        )
+
+        indentSpaces = this@PlaygroundState.indentSpaces
     }
 
     // ── Resets ───────────────────────────────────────────────────────────────

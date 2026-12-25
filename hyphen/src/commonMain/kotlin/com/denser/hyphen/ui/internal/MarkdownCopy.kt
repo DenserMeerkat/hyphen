@@ -101,7 +101,7 @@ internal fun markdownForCopiedClip(
 
 /**
  * The text field copies its visual text, where checkbox prefixes are two spaces and blockquote
- * prefixes are hidden (see [applyMarkdownStyles]).
+ * prefixes are hidden (see [HyphenOutputTransformation]).
  */
 internal fun copiedPlainText(
     text: String,

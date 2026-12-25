@@ -352,7 +352,7 @@ private fun PlaygroundEditorArea(
 
     val interactions = remember(snackbarHostState, hyphenState) {
         hyphenInteractions {
-            links {
+            links = links.copy(
                 onTap = { link ->
                     if (link.inputDevice == SpanInputDevice.Touch) {
                         sheetLink = link
@@ -360,7 +360,7 @@ private fun PlaygroundEditorArea(
                     } else {
                         false
                     }
-                }
+                },
                 onLongPress = { link ->
                     if (link.inputDevice == SpanInputDevice.Touch) {
                         sheetLink = link
@@ -368,15 +368,15 @@ private fun PlaygroundEditorArea(
                     } else {
                         false
                     }
-                }
-            }
-            mentions {
+                },
+            )
+            mentions = mentions.copy(
                 onTap = { mention ->
                     scope.launch {
                         snackbarHostState.showSnackbar("Tapped ${mention.scheme}: ${mention.displayText} (id=${mention.id})")
                     }
                     mention.isReadOnly
-                }
+                },
                 overlayContent = { mention ->
                     SampleMentionDropdown(
                         mention = mention,
@@ -386,18 +386,18 @@ private fun PlaygroundEditorArea(
                             }
                         },
                     )
-                }
-                hoverContent = { mention -> SampleMentionHoverCard(mention.style) }
-            }
-            inlineCode {
+                },
+                hoverContent = { mention -> SampleMentionHoverCard(mention.style) },
+            )
+            inlineCode = inlineCode.copy(
                 onLongPress = { code ->
                     code.copyCode()
                     scope.launch {
                         snackbarHostState.showSnackbar("Copied code: ${code.code}")
                     }
                     true
-                }
-            }
+                },
+            )
         }
     }
 

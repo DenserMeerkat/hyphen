@@ -129,7 +129,7 @@ fun HyphenTextField(
         )
     },
     interactionSource: MutableInteractionSource? = null,
-    styleConfig: HyphenStyleConfig = HyphenStyleConfig(),
+    styleConfig: HyphenStyleConfig = HyphenStyleConfig.system(),
     interactions: HyphenInteractions = HyphenInteractions(),
     triggerPopup: @Composable (TriggerState) -> Unit = {},
     showDefaultSuggestionsPopup: Boolean = true,

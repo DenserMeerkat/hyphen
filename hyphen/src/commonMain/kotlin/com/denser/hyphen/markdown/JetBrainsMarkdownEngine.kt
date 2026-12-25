@@ -76,7 +76,7 @@ internal object JetBrainsMarkdownEngine {
         }
 
         val normalizedInput = normalizeMarkdownInput(rawText)
-        val root = parser.buildMarkdownTreeFromString(normalizedInput)
+        val root = parser.buildMarkdownTreeFromString(normalizedInput as CharSequence)
 
         val mentionSchemes = triggerConfigs.map { it.scheme }.toHashSet()
         val deletions = mutableListOf<IntRange>()

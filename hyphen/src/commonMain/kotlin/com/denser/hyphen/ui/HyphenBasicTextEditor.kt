@@ -2,6 +2,7 @@ package com.denser.hyphen.ui
 
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
@@ -31,6 +32,8 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.takeOrElse
+import androidx.compose.ui.graphics.takeOrElse
 import com.denser.hyphen.model.MarkupStyle
 import com.denser.hyphen.model.SpanInputDevice
 import com.denser.hyphen.model.SpanTrigger
@@ -41,14 +44,15 @@ import com.denser.hyphen.ui.interaction.HyphenInteractions
 import com.denser.hyphen.ui.interaction.HyphenLinkScope
 import com.denser.hyphen.ui.interaction.SpanAnchor
 import com.denser.hyphen.ui.interaction.createSpanScope
+import com.denser.hyphen.ui.internal.HyphenOutputTransformation
 import com.denser.hyphen.ui.internal.InlineContentHost
+import com.denser.hyphen.ui.internal.SpanPainterHolder
+import com.denser.hyphen.ui.internal.drawSpanPainters
 import com.denser.hyphen.ui.internal.writePlainTextClipboard
 import com.denser.hyphen.model.TriggerState
-import com.denser.hyphen.ui.internal.applyMarkdownStyles
 import com.denser.hyphen.ui.internal.handleHardwareKeyEvent
 import com.denser.hyphen.ui.internal.processMarkdownInput
 import com.denser.hyphen.ui.internal.rememberMarkdownClipboard
-import com.denser.hyphen.ui.internal.drawBlockquotes
 import kotlinx.coroutines.launch
 
 /**
@@ -101,7 +105,7 @@ fun HyphenBasicTextEditor(
     enabled: Boolean = true,
     readOnly: Boolean = false,
     textStyle: TextStyle = TextStyle(fontSize = 16.sp),
-    styleConfig: HyphenStyleConfig = HyphenStyleConfig(),
+    styleConfig: HyphenStyleConfig = HyphenStyleConfig.system(),
     interactions: HyphenInteractions = HyphenInteractions(),
     triggerPopup: @Composable (TriggerState) -> Unit = {},
     showDefaultSuggestionsPopup: Boolean = true,
@@ -114,7 +118,11 @@ fun HyphenBasicTextEditor(
     lineLimits: TextFieldLineLimits = TextFieldLineLimits.Default,
     scrollState: ScrollState = rememberScrollState(),
     interactionSource: MutableInteractionSource? = null,
-    cursorBrush: Brush = SolidColor(Color.Black),
+    cursorBrush: Brush = SolidColor(
+        textStyle.color.takeOrElse {
+            if (isSystemInDarkTheme()) Color(0xFFE6EDF3) else Color(0xFF1F2328)
+        }
+    ),
     decorator: TextFieldDecorator? = null,
     onTextLayout: (Density.(getResult: () -> TextLayoutResult?) -> Unit)? = null,
     clipboardLabel: String = "Markdown Text",
@@ -162,6 +170,22 @@ fun HyphenBasicTextEditor(
 
         val isSingleLine = lineLimits is TextFieldLineLimits.SingleLine
         val canEdit = enabled && !readOnly
+        val effectiveTextStyle = remember(textStyle) {
+            textStyle.copy(fontSize = textStyle.fontSize.takeOrElse { 14.sp })
+        }
+        val painterHolder = remember(state) { SpanPainterHolder() }
+        val outputTransformation = remember(state, painterHolder) {
+            HyphenOutputTransformation(
+                state = state,
+                painterHolder = painterHolder,
+                initialStyleConfig = styleConfig,
+                initialSingleLine = isSingleLine,
+            )
+        }
+        SideEffect {
+            outputTransformation.styleConfig = styleConfig
+            outputTransformation.isSingleLine = isSingleLine
+        }
 
         val wrappedDecorator = TextFieldDecorator { innerTextField ->
             val hostContent = @Composable {
@@ -176,10 +200,10 @@ fun HyphenBasicTextEditor(
                     interactions = interactions,
                     triggerPopup = triggerPopup,
                     showDefaultSuggestionsPopup = showDefaultSuggestionsPopup,
-                    textStyle = textStyle,
+                    textStyle = effectiveTextStyle,
                     modifier = Modifier
                         .clipToBounds()
-                        .drawBlockquotes(state, styleConfig, { textLayoutResult }, scrollState, horizontalPadding, isSingleLine)
+                        .drawSpanPainters(painterHolder, { textLayoutResult }, scrollState, horizontalPadding, isSingleLine)
                         .padding(horizontal = horizontalPadding),
                 ) {
                     innerTextField()
@@ -214,7 +238,7 @@ fun HyphenBasicTextEditor(
                 },
             enabled = enabled,
             readOnly = readOnly,
-            textStyle = textStyle,
+            textStyle = effectiveTextStyle,
             keyboardOptions = keyboardOptions,
             lineLimits = lineLimits,
             scrollState = scrollState,
@@ -225,9 +249,7 @@ fun HyphenBasicTextEditor(
                 textLayoutResult = getResult()
                 onTextLayout?.invoke(this, getResult)
             },
-            outputTransformation = {
-                applyMarkdownStyles(state, styleConfig, textStyle, this)
-            },
+            outputTransformation = outputTransformation,
             inputTransformation = {
                 processMarkdownInput(state, this)
             },

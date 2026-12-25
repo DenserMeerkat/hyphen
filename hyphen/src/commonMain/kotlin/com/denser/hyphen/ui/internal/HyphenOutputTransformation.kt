@@ -1,0 +1,205 @@
+package com.denser.hyphen.ui.internal
+
+import androidx.compose.foundation.text.input.OutputTransformation
+import androidx.compose.foundation.text.input.TextFieldBuffer
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
+import com.denser.hyphen.model.MarkupStyle
+import com.denser.hyphen.state.BlockStyleManager
+import com.denser.hyphen.state.HyphenTextState
+import com.denser.hyphen.ui.style.HyphenStyleConfig
+import com.denser.hyphen.ui.style.PillStyle
+
+/**
+ * Applies visual markdown edits, span styles, and background painters.
+ *
+ * Intentionally emits no `ParagraphStyle` slices: in Compose Multiplatform `1.10.1` (Skiko),
+ * `lineHeight = 0.sp` triggers `HeightMode.DISABLE_ALL` (Google issue `241426911`), turning
+ * boundary newlines into full blank lines and collapsing cursor height.
+ */
+@Stable
+internal class HyphenOutputTransformation(
+    private val state: HyphenTextState,
+    private val painterHolder: SpanPainterHolder,
+    initialStyleConfig: HyphenStyleConfig,
+    initialSingleLine: Boolean,
+) : OutputTransformation {
+
+    var styleConfig by mutableStateOf(initialStyleConfig)
+    var isSingleLine by mutableStateOf(initialSingleLine)
+
+    override fun TextFieldBuffer.transformOutput() {
+        val cfg = styleConfig
+        val singleLine = isSingleLine
+        val spans = state.spans
+
+        val sourceText = state.textFieldState.text.toString()
+        val visualEdits = VisualTransform.buildEdits(sourceText, spans)
+        val visualIndex = VisualTransform.VisualOffsetIndex(visualEdits)
+        applyVisualEdits(visualEdits)
+
+        val currentTextSeq = asCharSequence()
+        val textLen = currentTextSeq.length
+
+        val codeCardPainters = mutableListOf<HyphenSpanPainter>()
+        val quoteIntervals = mutableListOf<Pair<Int, Int>>()
+        val pillPainters = mutableListOf<HyphenSpanPainter>()
+
+        fun applyWithPill(style: SpanStyle, pill: PillStyle?, start: Int, end: Int) {
+            addStyle(if (pill != null) style.withoutBackground() else style, start, end)
+            if (pill != null) {
+                pillPainters += RoundedCornerSpanPainter(
+                    range = TextRange(start, end),
+                    backgroundColor = pill.backgroundColor,
+                    cornerRadius = pill.cornerRadius,
+                    horizontalPadding = pill.horizontalPadding,
+                    verticalPadding = pill.verticalPadding,
+                    fullParagraph = false,
+                )
+            }
+        }
+
+        for (span in spans) {
+            val visualStart = visualIndex.toVisual(span.start).coerceIn(0, textLen)
+            val visualEnd = visualIndex.toVisual(span.end).coerceIn(0, textLen)
+            if (visualStart >= visualEnd) continue
+
+            when (val style = span.style) {
+                is MarkupStyle.Bold -> addStyle(cfg.inline.bold, visualStart, visualEnd)
+                is MarkupStyle.Italic -> addStyle(cfg.inline.italic, visualStart, visualEnd)
+                is MarkupStyle.Underline -> addStyle(cfg.inline.underline, visualStart, visualEnd)
+                is MarkupStyle.Strikethrough -> addStyle(cfg.inline.strikethrough, visualStart, visualEnd)
+                is MarkupStyle.Highlight -> applyWithPill(cfg.inline.highlight, cfg.inline.highlightPill, visualStart, visualEnd)
+                is MarkupStyle.InlineCode -> applyWithPill(cfg.code.inlineStyle, cfg.code.inlinePill, visualStart, visualEnd)
+                is MarkupStyle.Link -> addStyle(cfg.link, visualStart, visualEnd)
+
+                is MarkupStyle.Mention -> {
+                    val textSpan = cfg.mentions.byScheme[style.scheme] ?: cfg.mentions.default
+                    val pill = if (cfg.mentions.pillsByScheme.containsKey(style.scheme)) {
+                        cfg.mentions.pillsByScheme[style.scheme]
+                    } else {
+                        cfg.mentions.defaultPill
+                    }
+                    applyWithPill(textSpan, pill, visualStart, visualEnd)
+                }
+
+                is MarkupStyle.Blockquote -> {
+                    addStyle(cfg.blockquote.textStyle, visualStart, visualEnd)
+                    if (!singleLine) quoteIntervals += visualStart to visualEnd
+                }
+
+                is MarkupStyle.BulletList -> {
+                    val lineText = currentTextSeq.substring(visualStart, visualEnd)
+                    val prefixLen = (BlockStyleManager.leadingIndentLength(lineText) + 2).coerceAtMost(lineText.length)
+                    val prefixEnd = (visualStart + prefixLen).coerceAtMost(visualEnd)
+                    cfg.lists.bullet.prefixStyle?.let { addStyle(it, visualStart, prefixEnd) }
+                    cfg.lists.bullet.contentStyle?.let { addStyle(it, prefixEnd, visualEnd) }
+                }
+
+                is MarkupStyle.OrderedList -> {
+                    val lineText = currentTextSeq.substring(visualStart, visualEnd)
+                    val leadingSpaces = BlockStyleManager.leadingIndentLength(lineText)
+                    val dotIndex = lineText.indexOf('.', leadingSpaces)
+                    val prefixLen = if (dotIndex != -1) (dotIndex + 2).coerceAtMost(lineText.length) else (leadingSpaces + 3).coerceAtMost(lineText.length)
+                    val prefixEnd = (visualStart + prefixLen).coerceAtMost(visualEnd)
+                    cfg.lists.ordered.prefixStyle?.let { addStyle(it, visualStart, prefixEnd) }
+                    cfg.lists.ordered.contentStyle?.let { addStyle(it, prefixEnd, visualEnd) }
+                }
+
+                is MarkupStyle.CheckboxUnchecked, is MarkupStyle.CheckboxChecked -> {
+                    val slotEnd = (visualStart + 2).coerceAtMost(visualEnd)
+                    addStyle(SpanStyle(letterSpacing = 0.8.em), visualStart, slotEnd)
+                    val labelStyle = if (style is MarkupStyle.CheckboxChecked) cfg.lists.checkboxChecked else cfg.lists.checkboxUnchecked
+                    labelStyle?.let { addStyle(it, slotEnd, visualEnd) }
+                }
+
+                is MarkupStyle.H1 -> addStyle(cfg.headings.h1, visualStart, visualEnd)
+                is MarkupStyle.H2 -> addStyle(cfg.headings.h2, visualStart, visualEnd)
+                is MarkupStyle.H3 -> addStyle(cfg.headings.h3, visualStart, visualEnd)
+                is MarkupStyle.H4 -> addStyle(cfg.headings.h4, visualStart, visualEnd)
+                is MarkupStyle.H5 -> addStyle(cfg.headings.h5, visualStart, visualEnd)
+                is MarkupStyle.H6 -> addStyle(cfg.headings.h6, visualStart, visualEnd)
+
+                is MarkupStyle.Passthrough -> {
+                    addStyle(cfg.code.blockStyle, visualStart, visualEnd)
+                    if (!singleLine && cfg.code.blockBackground != Color.Transparent) {
+                        codeCardPainters += RoundedCornerSpanPainter(
+                            range = TextRange(visualStart, visualEnd),
+                            backgroundColor = cfg.code.blockBackground,
+                            cornerRadius = cfg.code.blockCornerRadius,
+                            horizontalPadding = 6.sp,
+                            verticalPadding = 2.sp,
+                            fullParagraph = true,
+                        )
+                    }
+                }
+            }
+        }
+
+        val quotePainters = buildMergedQuotePainters(quoteIntervals, cfg)
+        painterHolder.painters = ArrayList<HyphenSpanPainter>(
+            codeCardPainters.size + quotePainters.size + pillPainters.size
+        ).apply {
+            addAll(codeCardPainters)
+            addAll(quotePainters)
+            addAll(pillPainters)
+        }
+    }
+
+    private fun TextFieldBuffer.applyVisualEdits(visualEdits: List<VisualEdit>) {
+        val hasHeadingAnchor = visualEdits.any { it.isHeadingAnchor }
+        if (hasHeadingAnchor) replace(0, 0, "\u200B")
+        val adjustment = if (hasHeadingAnchor) 1 else 0
+        for (i in visualEdits.lastIndex downTo 0) {
+            val edit = visualEdits[i]
+            if (edit.isHeadingAnchor) continue
+            val safeStart = (edit.start + adjustment).coerceIn(0, length)
+            val safeEnd = (edit.end + adjustment).coerceIn(safeStart, length)
+            if (safeStart < length && safeEnd <= length && (safeStart < safeEnd || edit.start == edit.end)) {
+                replace(safeStart, safeEnd, edit.replacement)
+            }
+        }
+    }
+
+    private fun buildMergedQuotePainters(
+        intervals: List<Pair<Int, Int>>,
+        cfg: HyphenStyleConfig,
+    ): List<HyphenSpanPainter> {
+        if (intervals.isEmpty()) return emptyList()
+        val sorted = intervals.sortedBy { it.first }
+        val result = ArrayList<HyphenSpanPainter>(sorted.size)
+        fun flush(s: Int, e: Int) {
+            result += BlockQuoteSpanPainter(
+                range = TextRange(s, e),
+                barColor = cfg.blockquote.barColor,
+                barWidth = cfg.blockquote.barWidth,
+                barCornerRadius = cfg.blockquote.barCornerRadius,
+                backgroundColor = cfg.blockquote.backgroundColor,
+                backgroundCornerRadius = cfg.blockquote.cornerRadius,
+            )
+        }
+        var curStart = sorted[0].first
+        var curEnd = sorted[0].second
+        for (i in 1 until sorted.size) {
+            val (s, e) = sorted[i]
+            if (s <= curEnd + 1) curEnd = maxOf(curEnd, e) else {
+                flush(curStart, curEnd)
+                curStart = s
+                curEnd = e
+            }
+        }
+        flush(curStart, curEnd)
+        return result
+    }
+
+    private fun SpanStyle.withoutBackground(): SpanStyle =
+        if (background == Color.Unspecified || background == Color.Transparent) this
+        else copy(background = Color.Unspecified)
+}

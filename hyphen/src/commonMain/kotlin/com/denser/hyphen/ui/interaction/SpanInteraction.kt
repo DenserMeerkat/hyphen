@@ -261,70 +261,19 @@ data class HyphenInteractions(
 @DslMarker
 annotation class HyphenInteractionsDsl
 
-@HyphenInteractionsDsl
-class SpanHandlerBuilder<T : HyphenSpanScope<*>> {
-    var onTap: ((T) -> Boolean)? = null
-    var onLongPress: ((T) -> Boolean)? = null
-    var overlayContent: (@Composable (T) -> Unit)? = null
-    var hoverContent: (@Composable (T) -> Unit)? = null
-
-    internal fun build() = SpanHandler(onTap, onLongPress, overlayContent, hoverContent)
-}
-
-@HyphenInteractionsDsl
-class LinkInteractionsBuilder {
-    var onFollow: ((url: String) -> Unit)? = null
-    var onTap: ((HyphenLinkScope) -> Boolean)? = null
-    var onLongPress: ((HyphenLinkScope) -> Boolean)? = null
-    var overlayContent: (@Composable (HyphenLinkScope) -> Unit)? = null
-    var hoverContent: (@Composable (HyphenLinkScope) -> Unit)? = null
-    var editDialogContent: (@Composable (HyphenLinkScope) -> Unit)? = null
-    var defaultUi: Boolean = true
-
-    internal fun build() = LinkInteractions(
-        onFollow, onTap, onLongPress, overlayContent, hoverContent, editDialogContent, defaultUi,
-    )
-}
-
+/** Flat `@HyphenInteractionsDsl` builder for constructing [HyphenInteractions] via `copy(...)`. */
 @HyphenInteractionsDsl
 class HyphenInteractionsBuilder {
-    private var linksConfig = LinkInteractions()
-    private var mentionsConfig = SpanHandler<HyphenMentionScope>()
-    private var inlineCodeConfig = SpanHandler<HyphenInlineCodeScope>()
-    private var passthroughConfig = SpanHandler<HyphenPassthroughScope>()
-    private var otherConfig = SpanHandler<HyphenGenericSpanScope>()
-
+    var links: LinkInteractions = LinkInteractions()
+    var mentions: SpanHandler<HyphenMentionScope> = SpanHandler()
+    var inlineCode: SpanHandler<HyphenInlineCodeScope> = SpanHandler()
+    var passthrough: SpanHandler<HyphenPassthroughScope> = SpanHandler()
+    var other: SpanHandler<HyphenGenericSpanScope> = SpanHandler()
     var onEvent: ((HyphenSpanScope<MarkupStyle>) -> Boolean)? = null
     var hoverDelayMillis: Long = 350L
 
-    fun links(block: LinkInteractionsBuilder.() -> Unit) {
-        linksConfig = LinkInteractionsBuilder().apply(block).build()
-    }
-
-    fun mentions(block: SpanHandlerBuilder<HyphenMentionScope>.() -> Unit) {
-        mentionsConfig = SpanHandlerBuilder<HyphenMentionScope>().apply(block).build()
-    }
-
-    fun inlineCode(block: SpanHandlerBuilder<HyphenInlineCodeScope>.() -> Unit) {
-        inlineCodeConfig = SpanHandlerBuilder<HyphenInlineCodeScope>().apply(block).build()
-    }
-
-    fun passthrough(block: SpanHandlerBuilder<HyphenPassthroughScope>.() -> Unit) {
-        passthroughConfig = SpanHandlerBuilder<HyphenPassthroughScope>().apply(block).build()
-    }
-
-    fun other(block: SpanHandlerBuilder<HyphenGenericSpanScope>.() -> Unit) {
-        otherConfig = SpanHandlerBuilder<HyphenGenericSpanScope>().apply(block).build()
-    }
-
     internal fun build() = HyphenInteractions(
-        links = linksConfig,
-        mentions = mentionsConfig,
-        inlineCode = inlineCodeConfig,
-        passthrough = passthroughConfig,
-        other = otherConfig,
-        onEvent = onEvent,
-        hoverDelayMillis = hoverDelayMillis,
+        links, mentions, inlineCode, passthrough, other, onEvent, hoverDelayMillis,
     )
 }
 

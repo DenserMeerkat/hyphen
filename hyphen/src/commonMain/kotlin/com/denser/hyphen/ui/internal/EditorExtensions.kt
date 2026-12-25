@@ -3,17 +3,6 @@ package com.denser.hyphen.ui.internal
 import androidx.compose.foundation.text.input.TextFieldBuffer
 import androidx.compose.foundation.text.input.insert
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.foundation.ScrollState
-import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
@@ -25,10 +14,6 @@ import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.platform.Clipboard
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.unit.em
 import com.denser.hyphen.model.MarkupStyle
 import com.denser.hyphen.state.BlockStyleManager
 import com.denser.hyphen.state.HyphenTextState
@@ -186,107 +171,6 @@ internal fun handleEditorKey(
     }
 }
 
-internal fun applyMarkdownStyles(
-    state: HyphenTextState,
-    styleConfig: HyphenStyleConfig,
-    baseTextStyle: TextStyle,
-    buffer: TextFieldBuffer
-) {
-    with(buffer) {
-        val sourceText = state.textFieldState.text.toString()
-        val visualEdits = VisualTransform.buildEdits(sourceText, state.spans)
-        val visualIndex = VisualTransform.VisualOffsetIndex(visualEdits)
-        fun cachedToVisual(offset: Int): Int = visualIndex.toVisual(offset)
-
-        val hasHeadingAnchor = visualEdits.any { it.isHeadingAnchor }
-        if (hasHeadingAnchor) {
-            insert(0, "\u200B")
-        }
-        val adjustment = if (hasHeadingAnchor) 1 else 0
-
-        visualEdits
-            .filterNot { it.isHeadingAnchor }
-            .asReversed()
-            .forEach { edit ->
-                val safeStart = (edit.start + adjustment).coerceIn(0, length)
-                val safeEnd = (edit.end + adjustment).coerceIn(safeStart, length)
-                if (safeStart < length && safeEnd <= length && (safeStart < safeEnd || edit.start == edit.end)) {
-                    replace(safeStart, safeEnd, edit.replacement)
-                }
-            }
-
-
-
-
-        val currentTextSeq = asCharSequence()
-
-        state.spans.forEach { span ->
-            val visualStart = cachedToVisual(span.start).coerceIn(0, length)
-            val visualEnd = cachedToVisual(span.end).coerceIn(0, length)
-            if (visualStart >= visualEnd) return@forEach
-
-            when (span.style) {
-                is MarkupStyle.Bold -> addStyle(styleConfig.boldStyle, visualStart, visualEnd)
-                is MarkupStyle.Italic -> addStyle(styleConfig.italicStyle, visualStart, visualEnd)
-                is MarkupStyle.Underline -> addStyle(styleConfig.underlineStyle, visualStart, visualEnd)
-                is MarkupStyle.Strikethrough -> addStyle(styleConfig.strikethroughStyle, visualStart, visualEnd)
-                is MarkupStyle.Highlight -> addStyle(styleConfig.highlightStyle, visualStart, visualEnd)
-                is MarkupStyle.InlineCode -> addStyle(styleConfig.inlineCodeStyle, visualStart, visualEnd)
-                is MarkupStyle.Link -> addStyle(styleConfig.linkStyle, visualStart, visualEnd)
-                is MarkupStyle.Mention -> {
-                    val customStyle = styleConfig.mentionStyles[span.style.scheme]
-                    addStyle(customStyle ?: styleConfig.mentionStyle, visualStart, visualEnd)
-                }
-                is MarkupStyle.Blockquote -> addStyle(styleConfig.blockquoteTextStyle, visualStart, visualEnd)
-
-                is MarkupStyle.BulletList -> {
-                    val lineText = currentTextSeq.substring(visualStart, visualEnd)
-                    val leadingSpaces = BlockStyleManager.leadingIndentLength(lineText)
-                    val prefixEnd = (visualStart + leadingSpaces + 2).coerceAtMost(visualEnd)
-                    styleConfig.bulletListStyle.prefixStyle?.let { addStyle(it, visualStart, prefixEnd) }
-                    styleConfig.bulletListStyle.contentStyle?.let { addStyle(it, prefixEnd, visualEnd) }
-                }
-
-                is MarkupStyle.OrderedList -> {
-                    val lineText = currentTextSeq.substring(visualStart, visualEnd)
-                    val leadingSpaces = BlockStyleManager.leadingIndentLength(lineText)
-                    val dotIndex = lineText.indexOf('.', leadingSpaces)
-                    val prefixLen = if (dotIndex != -1) (dotIndex + 2).coerceAtMost(lineText.length) else leadingSpaces + 3
-                    val prefixEnd = (visualStart + prefixLen).coerceAtMost(visualEnd)
-                    styleConfig.orderedListStyle.prefixStyle?.let { addStyle(it, visualStart, prefixEnd) }
-                    styleConfig.orderedListStyle.contentStyle?.let { addStyle(it, prefixEnd, visualEnd) }
-                }
-
-                is MarkupStyle.CheckboxUnchecked -> {
-                    val slotStart = visualStart
-                    val slotEnd = (visualStart + 2).coerceAtMost(visualEnd)
-                    addStyle(SpanStyle(letterSpacing = 0.8.em), slotStart, slotEnd)
-                    styleConfig.checkboxUncheckedStyle?.let { addStyle(it, slotEnd, visualEnd) }
-                }
-
-                is MarkupStyle.CheckboxChecked -> {
-                    val slotStart = visualStart
-                    val slotEnd = (visualStart + 2).coerceAtMost(visualEnd)
-                    addStyle(SpanStyle(letterSpacing = 0.8.em), slotStart, slotEnd)
-                    styleConfig.checkboxCheckedStyle?.let { addStyle(it, slotEnd, visualEnd) }
-                }
-
-                is MarkupStyle.H1 -> addStyle(styleConfig.h1Style, visualStart, visualEnd)
-                is MarkupStyle.H2 -> addStyle(styleConfig.h2Style, visualStart, visualEnd)
-                is MarkupStyle.H3 -> addStyle(styleConfig.h3Style, visualStart, visualEnd)
-                is MarkupStyle.H4 -> addStyle(styleConfig.h4Style, visualStart, visualEnd)
-                is MarkupStyle.H5 -> addStyle(styleConfig.h5Style, visualStart, visualEnd)
-                is MarkupStyle.H6 -> addStyle(styleConfig.h6Style, visualStart, visualEnd)
-                is MarkupStyle.Passthrough -> addStyle(
-                    SpanStyle(fontFamily = FontFamily.Monospace),
-                    visualStart,
-                    visualEnd
-                )
-            }
-        }
-    }
-}
-
 @OptIn(ExperimentalFoundationApi::class)
 internal fun processMarkdownInput(
     state: HyphenTextState,
@@ -377,74 +261,3 @@ internal expect fun rememberMarkdownClipboard(
     state: HyphenTextState,
     clipboardLabel: String,
 ): Clipboard
-
-internal fun Modifier.drawBlockquotes(
-    state: HyphenTextState,
-    styleConfig: HyphenStyleConfig,
-    textLayoutResult: () -> TextLayoutResult?,
-    scrollState: ScrollState,
-    horizontalPadding: Dp = 8.dp,
-    isSingleLine: Boolean = false,
-): Modifier = this.drawBehind {
-    val layout = textLayoutResult() ?: return@drawBehind
-    val textLen = layout.layoutInput.text.length
-    val scrollY = if (isSingleLine) 0 else scrollState.value
-
-    val visualIndex = VisualTransform.buildIndex(state.textFieldState.text, state.spans)
-    fun cachedBqToVisual(offset: Int): Int = visualIndex.toVisual(offset)
-
-    val intervals = state.spans
-        .filter { it.style is MarkupStyle.Blockquote }
-        .mapNotNull { span ->
-            val visualStart = cachedBqToVisual(span.start).coerceIn(0, textLen)
-            val visualEnd = cachedBqToVisual(span.end).coerceIn(0, textLen)
-            if (visualStart > visualEnd) return@mapNotNull null
-
-            val startLine = layout.getLineForOffset(visualStart)
-            val endLine = layout.getLineForOffset((visualEnd - 1).coerceAtLeast(visualStart))
-
-            val top = layout.getLineTop(startLine) - scrollY
-            val bottom = layout.getLineBottom(endLine) - scrollY
-            top to bottom
-        }
-        .sortedBy { it.first }
-
-    if (intervals.isNotEmpty()) {
-        val mergedIntervals = mutableListOf<Pair<Float, Float>>()
-        var current = intervals[0]
-        for (i in 1 until intervals.size) {
-            val next = intervals[i]
-            if (next.first <= current.second + 2f) {
-                current = current.first to maxOf(current.second, next.second)
-            } else {
-                mergedIntervals.add(current)
-                current = next
-            }
-        }
-        mergedIntervals.add(current)
-
-        val bqStyle = styleConfig.blockquoteStyle
-        val isRtl = layout.layoutInput.layoutDirection == LayoutDirection.Rtl
-
-        mergedIntervals.forEach { (top, bottom) ->
-            // Draw background with slightly rounded corners
-            val bgLeft = if (isRtl) horizontalPadding.toPx() else 0f
-            drawRoundRect(
-                color = bqStyle.backgroundColor,
-                topLeft = Offset(bgLeft, top),
-                size = Size(size.width - horizontalPadding.toPx(), bottom - top),
-                cornerRadius = CornerRadius(bqStyle.cornerRadius.toPx())
-            )
-
-            // Draw thick border on the right for RTL, left for LTR
-            val borderWidth = bqStyle.borderWidth.toPx()
-            val borderX = if (isRtl) size.width - borderWidth else 0f
-            drawRoundRect(
-                color = bqStyle.borderColor,
-                topLeft = Offset(borderX, top),
-                size = Size(borderWidth, bottom - top),
-                cornerRadius = CornerRadius(bqStyle.borderCornerRadius.toPx())
-            )
-        }
-    }
-}
