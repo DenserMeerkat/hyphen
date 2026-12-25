@@ -1,17 +1,14 @@
 package com.denser.hyphen.sample.shared.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -30,12 +27,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.denser.hyphen.sample.shared.EditorMode
 import com.denser.hyphen.sample.shared.HyphenToolbar
 import com.denser.hyphen.sample.shared.PlaygroundState
 import com.denser.hyphen.state.HyphenTextState
@@ -48,7 +43,6 @@ import hyphen.sample.shared.generated.resources.more_vert_24dp
 import hyphen.sample.shared.generated.resources.restart_alt_24dp
 import hyphen.sample.shared.generated.resources.restore_page_24dp
 import hyphen.sample.shared.generated.resources.save_24dp
-import hyphen.sample.shared.generated.resources.text_fields_alt_24dp
 import org.jetbrains.compose.resources.painterResource
 
 @Composable
@@ -56,7 +50,6 @@ fun PlaygroundTopBar(
     state: HyphenTextState,
     playgroundState: PlaygroundState,
     isDarkTheme: Boolean,
-    isWide: Boolean,
     onToggleTheme: () -> Unit,
     onSave: () -> Unit,
     onReload: () -> Unit,

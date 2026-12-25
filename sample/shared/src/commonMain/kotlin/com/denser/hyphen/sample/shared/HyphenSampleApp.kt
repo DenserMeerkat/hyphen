@@ -122,6 +122,12 @@ fun HyphenSampleApp(
         }
     }
 
+    val onSelectLanguage: (AppLanguage) -> Unit = { lang ->
+        playgroundState.currentLanguage = lang
+        playgroundState.isRtl = lang == AppLanguage.Arabic
+        hyphenState.setMarkdown(if (lang == AppLanguage.Arabic) DEMO_TEXT_ARABIC else DEMO_TEXT)
+    }
+
     // ── Theme + scaffold ──────────────────────────────────────────────────
     MaterialTheme(
         colorScheme = if (isDarkTheme) darkColorScheme() else lightColorScheme(),
@@ -131,6 +137,7 @@ fun HyphenSampleApp(
             hyphenState = hyphenState,
             isDarkTheme = isDarkTheme,
             onToggleTheme = { isDarkTheme = !isDarkTheme },
+            onSelectLanguage = onSelectLanguage,
             onSave = onSave,
             onReload = onReload,
             onReset = onReset,
@@ -155,6 +162,14 @@ private val DEMO_TEXT = """
 
     > This is a blockquote. Nested text can also be **bold** inside quotes.
 
+    ---
+
+    ```kotlin
+    fun greet(name: String) {
+        println("Hello, ${'$'}name!")
+    }
+    ```
+
     - Bullet point 1
     - Bullet point 2
 
@@ -176,6 +191,12 @@ private val DEMO_TEXT_ARABIC = """
     هذه فقرة تحتوي على **خط عريض**، *خط مائل*، <u>تحته خط</u>، ~~مشطوب~~، ==تمييز==، `كود برمجي`، و [روابط](https://github.com/densermeerkat/hyphen).
 
     > هذا اقتباس. يمكن أيضاً كتابة نص **عريض** داخل الاقتباسات.
+
+    ---
+
+    ```kotlin
+    fun greet(name: String) = "مرحباً ${'$'}name"
+    ```
 
     - عنصر قائمة 1
     - عنصر قائمة 2

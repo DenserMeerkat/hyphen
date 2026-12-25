@@ -83,6 +83,19 @@ fun StyleOverridesList(state: HyphenTextState) {
 
 private fun MarkupStyle.label(): String = when (this) {
     is MarkupStyle.Link -> "Link"
+    is MarkupStyle.Mention -> "Mention($scheme:$id)"
+    is MarkupStyle.Passthrough -> {
+        val trimmed = rawMarkdown.trimStart()
+        when {
+            trimmed.startsWith("```") || trimmed.startsWith("~~~") -> "CodeFence"
+            trimmed.startsWith("|") -> "Table"
+            trimmed.startsWith("![") || trimmed.startsWith("[![") -> "Image"
+            trimmed.lineSequence().firstOrNull()?.trim()?.let { line ->
+                line.length >= 3 && (line.all { it == '-' || it == ' ' } || line.all { it == '*' || it == ' ' } || line.all { it == '_' || it == ' ' })
+            } == true -> "Divider"
+            else -> "Passthrough"
+        }
+    }
     else -> this.toString().split(".").last()
 }
 

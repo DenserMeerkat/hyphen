@@ -51,6 +51,7 @@ kotlin {
                 implementation(libs.ui)
                 implementation(libs.components.resources)
                 implementation(libs.androidx.room3.runtime)
+                implementation(libs.snipme.highlights)
             }
         }
 

@@ -36,6 +36,7 @@ fun PlaygroundScaffold(
     hyphenState: HyphenTextState,
     isDarkTheme: Boolean,
     onToggleTheme: () -> Unit,
+    onSelectLanguage: (AppLanguage) -> Unit,
     onSave: () -> Unit,
     onReload: () -> Unit,
     onReset: () -> Unit,
@@ -52,7 +53,6 @@ fun PlaygroundScaffold(
                     state = hyphenState,
                     playgroundState = playgroundState,
                     isDarkTheme = isDarkTheme,
-                    isWide = isWide,
                     onToggleTheme = onToggleTheme,
                     onSave = onSave,
                     onReload = onReload,
@@ -86,6 +86,8 @@ fun PlaygroundScaffold(
                     IdePlatformLayout(
                         playgroundState = playgroundState,
                         hyphenState = hyphenState,
+                        isDarkTheme = isDarkTheme,
+                        onSelectLanguage = onSelectLanguage,
                         snackbarHostState = snackbarHostState,
                         verticalScrollbar = verticalScrollbar,
                         isAndroid = isAndroid,
@@ -94,6 +96,8 @@ fun PlaygroundScaffold(
                     MobileLayout(
                         playgroundState = playgroundState,
                         hyphenState = hyphenState,
+                        isDarkTheme = isDarkTheme,
+                        onSelectLanguage = onSelectLanguage,
                         snackbarHostState = snackbarHostState,
                         verticalScrollbar = verticalScrollbar,
                         isAndroid = isAndroid,
@@ -112,6 +116,8 @@ fun PlaygroundScaffold(
 private fun IdePlatformLayout(
     playgroundState: PlaygroundState,
     hyphenState: HyphenTextState,
+    isDarkTheme: Boolean,
+    onSelectLanguage: (AppLanguage) -> Unit,
     snackbarHostState: SnackbarHostState,
     verticalScrollbar: VerticalScrollbarSlot?,
     isAndroid: Boolean,
@@ -125,6 +131,7 @@ private fun IdePlatformLayout(
                     modifier = Modifier.fillMaxSize(),
                     playgroundState = playgroundState,
                     hyphenState = hyphenState,
+                    isDarkTheme = isDarkTheme,
                     snackbarHostState = snackbarHostState,
                     verticalScrollbar = verticalScrollbar,
                     isAndroid = isAndroid,
@@ -182,6 +189,8 @@ private fun IdePlatformLayout(
 
                         LeftToolWindow.EditorConfig -> EditorConfigPanel(
                             state = playgroundState,
+                            isAndroid = isAndroid,
+                            onSelectLanguage = onSelectLanguage,
                             modifier = Modifier.fillMaxSize(),
                             verticalScrollbar = verticalScrollbar,
                         )
@@ -317,11 +326,12 @@ private fun PlaygroundEditorArea(
     modifier: Modifier,
     playgroundState: PlaygroundState,
     hyphenState: HyphenTextState,
+    isDarkTheme: Boolean,
     snackbarHostState: SnackbarHostState,
     verticalScrollbar: VerticalScrollbarSlot?,
     isAndroid: Boolean,
 ) {
-    val styleConfig by remember { derivedStateOf { playgroundState.buildStyleConfig() } }
+    val styleConfig by remember(isDarkTheme) { derivedStateOf { playgroundState.buildStyleConfig(isDarkTheme) } }
     val scope = rememberCoroutineScope()
     val editorScrollState = rememberScrollState()
 
@@ -350,7 +360,7 @@ private fun PlaygroundEditorArea(
         }
     }
 
-    val interactions = remember(snackbarHostState, hyphenState) {
+    val interactions = remember(snackbarHostState, hyphenState, playgroundState.showCodeLineCountFooter) {
         hyphenInteractions {
             links = links.copy(
                 onTap = { link ->
@@ -397,6 +407,11 @@ private fun PlaygroundEditorArea(
                     }
                     true
                 },
+            )
+            codeBlock = codeBlock.copy(
+                footerStart = if (playgroundState.showCodeLineCountFooter) {
+                    { s -> Text("${s.lineCount} lines", fontSize = 11.sp, color = s.textColor) }
+                } else null,
             )
         }
     }
@@ -516,6 +531,8 @@ private fun PlaygroundEditorArea(
 private fun MobileLayout(
     playgroundState: PlaygroundState,
     hyphenState: HyphenTextState,
+    isDarkTheme: Boolean,
+    onSelectLanguage: (AppLanguage) -> Unit,
     snackbarHostState: SnackbarHostState,
     verticalScrollbar: VerticalScrollbarSlot?,
     isAndroid: Boolean,
@@ -532,6 +549,7 @@ private fun MobileLayout(
                 modifier = Modifier.fillMaxSize(),
                 playgroundState = playgroundState,
                 hyphenState = hyphenState,
+                isDarkTheme = isDarkTheme,
                 snackbarHostState = snackbarHostState,
                 verticalScrollbar = verticalScrollbar,
                 isAndroid = isAndroid,
@@ -545,6 +563,8 @@ private fun MobileLayout(
 
             MobileTab.Config -> EditorConfigPanel(
                 state = playgroundState,
+                isAndroid = isAndroid,
+                onSelectLanguage = onSelectLanguage,
                 modifier = Modifier.fillMaxSize(),
                 verticalScrollbar = verticalScrollbar,
             )
