@@ -65,6 +65,8 @@ Type Markdown syntax directly and watch it convert as you write — no mode swit
 | `- [ ] ` at line start  | Checkbox (unchecked) |
 | `- [x] ` at line start  | Checkbox (checked)   |
 | `[text](scheme:id)`    | Mention              |
+| ```` ```lang ```` ... ```` ``` ```` | Fenced code block    |
+| `---` / `***` / `___`   | Horizontal rule      |
 
 ### 📋 Zero-Loss Markdown Clipboard
 
@@ -255,21 +257,12 @@ This applies to any clickable element in your toolbar — `IconButton`, `Button`
 ```kotlin
 HyphenBasicTextEditor(
     state = state,
-    styleConfig = HyphenStyleConfig(
-        indentSpaces = 4,
-        boldStyle = SpanStyle(
-            fontWeight = FontWeight.ExtraBold,
-            color = Color(0xFF1A73E8),
-        ),
-        highlightStyle = SpanStyle(
-            background = Color(0xFFFFF176),
-        ),
-        inlineCodeStyle = SpanStyle(
-            background = Color(0xFFF1F3F4),
-            fontFamily = FontFamily.Monospace,
-            color = Color(0xFFD93025),
-        ),
-    ),
+    styleConfig = HyphenStyleConfig.system {
+        inline = inline.copy(bold = SpanStyle(fontWeight = FontWeight.ExtraBold, color = Color(0xFF1A73E8)))
+        code = code.copy(showLanguagePicker = true)
+        blockquote = blockquote.copy(backgroundColor = Color.Gray.copy(alpha = 0.08f))
+        indentSpaces = 4
+    },
 )
 ```
 
@@ -321,7 +314,7 @@ Use `interactions` (`HyphenInteractions` or the `hyphenInteractions { ... }` DSL
 HyphenTextField(
     state = state,
     interactions = hyphenInteractions {
-        links {
+        links = links.copy(
             onTap = { link ->
                 // link.displayText, link.url, link.inputDevice, link.overlappingSpans, link.anchor
                 if (link.inputDevice == SpanInputDevice.Touch) {
@@ -330,18 +323,18 @@ HyphenTextField(
                 } else {
                     false // fall through to default follow / popover behavior
                 }
-            }
+            },
             hoverContent = { link ->
                 Surface(tonalElevation = 6.dp, shape = MaterialTheme.shapes.medium) {
                     Text("${link.displayText} → ${link.url}", Modifier.padding(8.dp))
                 }
-            }
-        }
-        mentions {
+            },
+        )
+        mentions = mentions.copy(
             onTap = { mention ->
                 println("Tapped ${mention.scheme}: ${mention.displayText} (id=${mention.id})")
                 mention.isReadOnly
-            }
+            },
             overlayContent = { mention ->
                 HyphenSpanPopover(onDismiss = { mention.dismiss() }) {
                     Surface(tonalElevation = 6.dp, shape = MaterialTheme.shapes.medium) {
@@ -351,11 +344,11 @@ HyphenTextField(
                         }
                     }
                 }
-            }
-        }
-        inlineCode {
-            onLongPress = { code -> code.copyCode(); true }
-        }
+            },
+        )
+        inlineCode = inlineCode.copy(
+            onLongPress = { code -> code.copyCode(); true },
+        )
     },
     triggerPopup = { triggerState ->
         MySuggestionMenu(
@@ -448,18 +441,20 @@ val clipboard = LocalHyphenRawClipboard.current ?: LocalClipboard.current
 | `enabled`           | `Boolean`                   | `true`                        | When `false`, the field is neither editable nor focusable.                                      |
 | `readOnly`          | `Boolean`                   | `false`                       | When `true`, the field cannot be modified but can be focused and copied.                        |
 | `textStyle`         | `TextStyle`                 | `TextStyle(fontSize = 16.sp)` | Typographic style applied to the visible text.                                                  |
-| `styleConfig`       | `HyphenStyleConfig`         | `HyphenStyleConfig()`         | Visual appearance of each `MarkupStyle`.                                                        |
+| `styleConfig`       | `HyphenStyleConfig`         | `HyphenStyleConfig.system()`  | Visual appearance of each `MarkupStyle`, presets, pills, dividers, and code cards.               |
 | `interactions`      | `HyphenInteractions`        | `HyphenInteractions()`        | Unified interaction config for links, mentions, inline code, passthrough blocks, and general spans (`hyphenInteractions { ... }`). |
 | `triggerPopup`      | `@Composable (TriggerState) -> Unit` | `{}`                 | Composable content shown in a popup when a trigger is active.                                   |
+| `showDefaultSuggestionsPopup` | `Boolean`                 | `true`                        | Shows the built-in default suggestions popup when an autocomplete trigger is active.            |
 | `keyboardOptions`   | `KeyboardOptions`           | Sentences, no autocorrect     | Software keyboard options.                                                                      |
 | `lineLimits`        | `TextFieldLineLimits`       | `TextFieldLineLimits.Default` | Single-line or multi-line behaviour.                                                            |
 | `scrollState`       | `ScrollState`               | `rememberScrollState()`       | Controls vertical or horizontal scroll of the field content.                                    |
 | `interactionSource` | `MutableInteractionSource?` | `null`                        | Hoist to observe focus, hover, and press interactions externally.                               |
-| `cursorBrush`       | `Brush`                     | `SolidColor(Color.Black)`     | Brush used to paint the cursor.                                                                 |
+| `cursorBrush`       | `Brush`                     | `SolidColor(textStyle.color)` or adaptive dark/light | Brush used to paint the cursor (`#E6EDF3` dark / `#1F2328` light when `textStyle.color` is unspecified). |
 | `decorator`         | `TextFieldDecorator?`       | `null`                        | Optional decorator for external visual styling.                                                 |
 | `onTextLayout`      | `(Density.(...) -> Unit)?`  | `null`                        | Callback invoked on every text layout recalculation.                                            |
 | `clipboardLabel`    | `String`                    | `"Markdown Text"`             | Label attached to clipboard entries on copy/cut.                                                |
-| `horizontalPadding` | `Dp`                        | `8.dp`                        | Internal horizontal padding required to draw blockquote background and border without text overlap. |
+| `horizontalPadding` | `Dp`                        | `8.dp`                        | Internal horizontal padding required to draw blockquote background and bar without text overlap. |
+| `layoutDirection`   | `LayoutDirection?`          | `null`                        | Optional `LayoutDirection` override; inherits `LocalLayoutDirection.current` when `null`.       |
 | `onTextChange`      | `((String) -> Unit)?`       | `null`                        | Callback invoked whenever the plain text changes.                                               |
 | `onMarkdownChange`  | `((String) -> Unit)?`       | `null`                        | Callback invoked whenever text or formatting changes, providing the serialized Markdown string. |
 
@@ -492,7 +487,7 @@ val clipboard = LocalHyphenRawClipboard.current ?: LocalClipboard.current
 | `spans`                       | `List<MarkupStyleRange>`    | Snapshot-observable list of active formatting spans.                                       |
 | `pendingOverrides`            | `Map<MarkupStyle, Boolean>` | Transient style intent applied to the next typed characters.                               |
 | `canUndo` / `canRedo`         | `Boolean`                   | `true` if undo/redo actions are available in the history stack.                            |
-| `activeLinkForEditing`        | `MarkupStyleRange?`         | The link span currently being edited via the built-in dialog.                              |
+| `activeLinkForEditing`        | `MarkupStyleRange?`         | The link span currently being edited (`private set`; use `editLink(span)` / `dismissLinkEdit()` or `interactions.links.editDialogContent`). |
 | `activeSpanInteraction`       | `SpanInteractionRequest?`   | The span currently showing an active overlay, or opened via `openSpanInteraction(...)`.    |
 | `isFocused`                   | `Boolean`                   | Whether the text field currently has input focus.                                          |
 | `triggerConfigs`              | `List<TriggerConfig>`       | Active autocomplete trigger configurations (e.g. `@` or `#`).                              |
@@ -505,6 +500,7 @@ val clipboard = LocalHyphenRawClipboard.current ?: LocalClipboard.current
 | `clearAllStyles()`            | `Unit`                      | Removes all inline formatting from the selection; suppresses at cursor.                    |
 | `toggleLink()`                | `Unit`                      | Wraps selection in a link, or opens an existing link at the cursor for editing.            |
 | `updateLink(span, text, url)` | `Unit`                      | Updates an existing link's display text and URL.                                           |
+| `updateCodeFenceLanguage(span, newLanguage)` | `Unit`       | Updates the info-string language of a fenced code block while preserving cursor/selection. |
 | `completeMention(id, display, triggerEnd?, trigger?)` | `Unit`       | Completes the active trigger, replacing the query with a formatted mention span.           |
 | `dismissActiveTrigger()`      | `Unit`                      | Clears the currently active trigger state, dismissing suggestions popups.                  |
 | `activateTrigger(config, query)` | `Unit`                   | Programmatically activates an autocomplete trigger at the current cursor position.          |
@@ -521,33 +517,50 @@ val clipboard = LocalHyphenRawClipboard.current ?: LocalClipboard.current
 
 ### `HyphenStyleConfig`
 
-| Property                 | Default Value                                                                                      |
-|--------------------------|----------------------------------------------------------------------------------------------------|
-| `boldStyle`              | `SpanStyle(fontWeight = FontWeight.Bold)`                                                          |
-| `italicStyle`            | `SpanStyle(fontStyle = FontStyle.Italic)`                                                          |
-| `underlineStyle`         | `SpanStyle(textDecoration = TextDecoration.Underline)`                                             |
-| `strikethroughStyle`     | `SpanStyle(textDecoration = TextDecoration.LineThrough)`                                           |
-| `highlightStyle`         | `SpanStyle(background = Color(0xFFFFEB3B).copy(alpha = 0.4f))`                                     |
-| `inlineCodeStyle`        | `SpanStyle(background = Color.Gray.copy(alpha = 0.15f), fontFamily = FontFamily.Monospace)`        |
-| `blockquoteTextStyle`    | `SpanStyle(color = Color.Gray)`                                                                    |
-| `blockquoteStyle`        | `BlockquoteStyle()`                                                                                |
-| `bulletListStyle`        | `ListItemStyle()`                                                                                  |
-| `orderedListStyle`       | `ListItemStyle()`                                                                                  |
-| `checkboxCheckedStyle`   | `SpanStyle(textDecoration = TextDecoration.LineThrough)`                                           |
-| `checkboxUncheckedStyle` | `null`                                                                                             |
-| `h1Style`                | `SpanStyle(fontSize = 24.sp, fontWeight = FontWeight.Bold)`                                        |
-| `h2Style`                | `SpanStyle(fontSize = 22.sp, fontWeight = FontWeight.Bold)`                                        |
-| `h3Style`                | `SpanStyle(fontSize = 20.sp, fontWeight = FontWeight.Bold)`                                        |
-| `h4Style`                | `SpanStyle(fontSize = 18.sp, fontWeight = FontWeight.Bold)`                                        |
-| `h5Style`                | `SpanStyle(fontSize = 17.sp, fontWeight = FontWeight.Bold)`                                        |
-| `h6Style`                | `SpanStyle(fontSize = 16.sp, fontWeight = FontWeight.Bold)`                                        |
-| `linkStyle`              | `SpanStyle(color = Color.Blue, textDecoration = TextDecoration.Underline)`                         |
-| `mentionStyle`           | `SpanStyle(color = Color(0xFF1976D2), fontWeight = FontWeight.Medium)`                             |
-| `mentionStyles`          | `emptyMap<String, SpanStyle>()`                                                                    |
+Hyphen ships adaptive light/dark presets (`HyphenStyleConfig.system()`, `.light()`, `.dark()`, `.fromColors(...)`) with a `@HyphenStylesDsl` override block and grouped sub-configs:
+
+| Group | Type | Key Options |
+|---|---|---|
+| `inline` | `InlineStyles` | `bold`, `italic`, `underline`, `strikethrough`, `highlight`, `highlightPill: PillStyle?` |
+| `headings` | `HeadingStyles` | `h1`..`h6` (relative `em` multipliers by default: `1.4.em`, `1.27.em`, `1.13.em`, `1.0.em`) |
+| `code` | `CodeStyles` | `inlineStyle`, `inlinePill`, `blockStyle`, `blockBackground`, `blockCornerRadius`, `fenceMarkerColor`, `showLanguagePicker`, `showCopyButton`, `languages`, `chipStyle`, `highlighter` |
+| `blockquote` | `BlockquoteStyle` | `textStyle`, `barColor`, `barWidth`, `barCornerRadius`, `backgroundColor` (`Color.Gray.copy(alpha = 0.08f)` by default), `cornerRadius` |
+| `lists` | `ListStyles` | `bullet`, `ordered`, `checkboxChecked`, `checkboxUnchecked` |
+| `divider` | `DividerStyle` | `color`, `thickness`, `revealedTextColor`, `lineStyle` (`Solid`/`Dashed`/`Dotted`), `horizontalInset`, `pathEffect` (`---` is hidden at rest and revealed in place of the rule when cursor/selection touches that line) |
+| `link` | `SpanStyle` | Default link text style (color + underline) |
+| `mentions` | `MentionStyles` | `default`, `defaultPill`, `byScheme`, `pillsByScheme` |
+| `indentSpaces` | `Int` | Spaces inserted/removed per `Tab` / `Shift+Tab` indent step (default `2`) |
+
+Built-in visual defaults include viewport-culled rounded pills (inline code and highlight; mention pills are opt-in via `mentions.defaultPill` / `mentions.pillsByScheme`), full-width rounded code cards with closed fence markers hidden at rest (revealing on cursor/selection), an end-edge language dropdown (`state.updateCodeFenceLanguage(...)`) aligned with the footer `Copy` button, pluggable cached `CodeHighlighter` support (plain-text fences `""`, `"plain"`, `"text"`, `"txt"`, `"plaintext"`, `"none"` skip highlighting), GitHub-style blockquote bars with shaded background in the horizontal gutter, and auto-closing fenced code blocks on Enter.
+
+Customize code block chrome via `interactions = hyphenInteractions { codeBlock = codeBlock.copy(...) }` (constrained to the fence line height with `clipToBounds()` and width budgeting against revealed ```` ``` ```` text; `headerEnd` / `footerEnd` align flush to the card corner while default chips add a `4.dp` margin):
+
+```kotlin
+HyphenBasicTextEditor(
+    state = state,
+    styleConfig = HyphenStyleConfig.system {
+        code = code.copy(
+            chipStyle = CodeChipStyle(shape = RoundedCornerShape(6.dp)),
+            highlighter = CodeHighlighter { code, language ->
+                // Plug dev.snipme:highlights, tree-sitter, a custom lexer,
+                // or return anAnnotatedString.toCodeHighlights()
+                emptyList()
+            },
+        )
+    },
+    interactions = hyphenInteractions {
+        codeBlock = codeBlock.copy(
+            footerStart = { scope -> Text("${scope.lineCount} lines", fontSize = 11.sp) },
+            headerEnd = { scope -> CodeLanguagePicker(scope) },
+            footerEnd = { scope -> CodeCopyButton(scope, label = "Copy code") },
+        )
+    },
+)
+```
 
 ### `HyphenInteractions` & Typed Scopes
 
-Build a `HyphenInteractions` via constructor or `hyphenInteractions { ... }` DSL. Set `links { defaultUi = false }` for headless link handling.
+Build a `HyphenInteractions` via constructor or `hyphenInteractions { ... }` DSL. Set `links = links.copy(defaultUi = false)` for headless link handling.
 
 - **`HyphenSpanScope`** (base): `span`, `style`, `displayText`, `rawMarkdown`, `range`, `overlappingSpans`, `trigger`, `inputDevice`, `isReadOnly`, `anchor` (`bounds`, `boundsInRoot`, `boundsInWindow`, `tapOffset`, `layoutDirection`), `state`, `dismiss()`, `openOverlay()`, `copy(text, label)`, `replaceText(newText, keepStyle)`, `removeStyle()`, and `delete()`.
 - **`HyphenLinkScope`**: adds `url`, `follow()`, `edit()`, `update(newText, newUrl)`, `unlink()`, and `copyUrl()`.
@@ -622,42 +635,44 @@ MarkupStyle.Mention(display, scheme, id)
 
 ### `ListItemStyle`
 
-Controls the prefix marker and content text of a list item independently. Used by `bulletListStyle`
-and `orderedListStyle` on `HyphenStyleConfig`.
+Controls the prefix marker and content text of a list item independently. Used by `lists.bullet`
+and `lists.ordered` on `HyphenStyleConfig`.
 
 | Property       | Type         | Default | Description                                          |
 |----------------|--------------|---------|------------------------------------------------------|
-| `prefixStyle`  | `SpanStyle?` | `null`  | Applied to the marker (`-`, `1.`, `- [ ]`, `- [x]`). |
+| `prefixStyle`  | `SpanStyle?` | `null`  | Applied to the marker (`- `, `1. `).                 |
 | `contentStyle` | `SpanStyle?` | `null`  | Applied to the text after the marker.                |
 
 ### `BlockquoteStyle`
 
-Controls the background highlight and border styling of blockquotes.
+Controls the left pill bar, text style, and optional background highlight of blockquotes.
 
 | Property | Type | Default | Description |
 |---|---|---|---|
-| `backgroundColor` | `Color` | `Color.Gray.copy(alpha = 0.08f)` | Background color of the blockquote highlight block. |
-| `borderColor` | `Color` | `Color.Gray.copy(alpha = 0.4f)` | Color of the thick left border. |
-| `borderWidth` | `Dp` | `4.dp` | Thickness of the left border. |
-| `cornerRadius` | `Dp` | `4.dp` | Corner radius of the blockquote highlight background. |
-| `borderCornerRadius` | `Dp` | `2.dp` | Corner radius of the thick border. |
+| `textStyle` | `SpanStyle` | `SpanStyle()` (muted in presets) | Style applied to blockquote text (raw default `SpanStyle()`; muted in `light()`/`dark()`/`system()`). |
+| `barColor` | `Color` | `Color.Gray.copy(alpha = 0.4f)` | Color of the vertical bar (mirrors in RTL). |
+| `barWidth` | `Dp` | `4.dp` | Thickness of the vertical bar. |
+| `barCornerRadius` | `Dp` | `2.dp` | Corner radius of the vertical bar. |
+| `backgroundColor` | `Color` | `Color.Gray.copy(alpha = 0.08f)` | Optional background highlight color. |
+| `cornerRadius` | `Dp` | `4.dp` | Corner radius of the optional background highlight. |
 
 ### Checklist Styling
 
-Checkboxes in Hyphen are rendered as native Material3 widgets overlaid on the editor. This ensures
-they always match your theme and remain perfectly aligned regardless of font size. Use
-`checkboxCheckedStyle` and `checkboxUncheckedStyle` to style the **label text** of the checklist
-items:
+Checkboxes in Hyphen are rendered as native Material3 widgets overlaid on the editor with scroll-safe
+tap handling (dragging starting on a checkbox scrolls the document; tapping toggles without moving
+the cursor). Use `lists.checkboxChecked` and `lists.checkboxUnchecked` to style the **label text**:
 
 ```kotlin
 HyphenBasicTextEditor(
     state = state,
-    styleConfig = HyphenStyleConfig(
-        checkboxCheckedStyle = SpanStyle(
-            textDecoration = TextDecoration.LineThrough,
-            color = Color.Gray,
-        ),
-    ),
+    styleConfig = HyphenStyleConfig.system {
+        lists = lists.copy(
+            checkboxChecked = SpanStyle(
+                textDecoration = TextDecoration.LineThrough,
+                color = Color.Gray,
+            ),
+        )
+    },
 )
 ```
 
