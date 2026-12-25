@@ -46,10 +46,10 @@ Type Markdown syntax directly and watch it convert as you write — no mode swit
 
 | Syntax                  | Style                |
 |-------------------------|----------------------|
-| `**text**`              | **Bold**             |
-| `*text*`                | _Italic_             |
-| `__text__`              | Underline            |
-| `[text](url)`           | [Link](url)          |
+| `**text**` / `__text__` | **Bold**             |
+| `*text*` / `_text_`     | _Italic_             |
+| `<u>text</u>`           | Underline            |
+| `[text](url)` / URL     | [Link](url)          |
 | `` `text` ``            | `Inline code`        |
 | `~~text~~`              | ~~Strikethrough~~    |
 | `==text==`              | Highlight            |
@@ -209,7 +209,7 @@ HyphenTextField(
 )
 ```
 
-Both composables accept the same `styleConfig`, `mentionConfig`, `triggerPopup`, `onTextChange`, `onMarkdownChange`, `layoutDirection`, and `clipboardLabel` parameters. The Material3 variant additionally accepts `colors`, `shape`, `labelPosition`, `contentPadding`, and all standard decoration slots.
+Both composables accept the same `styleConfig`, `interactions`, `triggerPopup`, `onTextChange`, `onMarkdownChange`, `layoutDirection`, and `clipboardLabel` parameters. The Material3 variant additionally accepts `colors`, `shape`, `labelPosition`, `contentPadding`, and all standard decoration slots.
 
 ---
 
@@ -315,42 +315,53 @@ val state = rememberHyphenTextState(triggerConfigs = triggers)
 
 #### 2. Configure Interactions
 
-Use `mentionConfig` (`HyphenMentionConfig`) to manage interactions with completed mentions, such as handling taps, presenting hover cards, or showing custom context Dropdown menus:
+Use `interactions` (`HyphenInteractions` or the `hyphenInteractions { ... }` DSL) to handle taps, long-presses, hover cards, overlays, and link editing with typed scopes (`HyphenLinkScope`, `HyphenMentionScope`, `HyphenInlineCodeScope`, `HyphenPassthroughScope`, `HyphenGenericSpanScope`):
 
 ```kotlin
 HyphenTextField(
     state = state,
-    mentionConfig = HyphenMentionConfig(
-        onMentionClick = { mention -> 
-            println("Clicked mention: ${mention.display} with ID: ${mention.id}") 
-        },
-        hoverCardContent = { mention ->
-            Surface(tonalElevation = 8.dp, shape = MaterialTheme.shapes.medium) {
-                Text("Viewing details for ${mention.display}", Modifier.padding(8.dp))
+    interactions = hyphenInteractions {
+        links {
+            onTap = { link ->
+                // link.displayText, link.url, link.inputDevice, link.overlappingSpans, link.anchor
+                if (link.inputDevice == SpanInputDevice.Touch) {
+                    sheetLink = link
+                    true
+                } else {
+                    false // fall through to default follow / popover behavior
+                }
             }
-        },
-        dropdownContent = { span, offset, onDismiss ->
-            // Display a custom context menu on right-click / long-press
-            val mention = span.style as? MarkupStyle.Mention
-            if (mention != null) {
-                DropdownMenu(expanded = true, onDismissRequest = onDismiss, offset = offset) {
-                    DropdownMenuItem(
-                        text = { Text("Profile") },
-                        onClick = {
-                            println("Opening profile for ${mention.id}")
-                            onDismiss()
-                        }
-                    )
+            hoverContent = { link ->
+                Surface(tonalElevation = 6.dp, shape = MaterialTheme.shapes.medium) {
+                    Text("${link.displayText} → ${link.url}", Modifier.padding(8.dp))
                 }
             }
         }
-    ),
+        mentions {
+            onTap = { mention ->
+                println("Tapped ${mention.scheme}: ${mention.displayText} (id=${mention.id})")
+                mention.isReadOnly
+            }
+            overlayContent = { mention ->
+                HyphenSpanPopover(onDismiss = { mention.dismiss() }) {
+                    Surface(tonalElevation = 6.dp, shape = MaterialTheme.shapes.medium) {
+                        Column(Modifier.padding(8.dp)) {
+                            Text("${mention.displayText} (${mention.id})")
+                            TextButton(onClick = { mention.delete() }) { Text("Remove") }
+                        }
+                    }
+                }
+            }
+        }
+        inlineCode {
+            onLongPress = { code -> code.copyCode(); true }
+        }
+    },
     triggerPopup = { triggerState ->
-        // Render your custom autocomplete suggestions menu
         MySuggestionMenu(
             query = triggerState.query,
-            onSelected = { item -> 
-                state.completeMention(id = item.id, display = item.display, trigger = triggerState) 
+            onSelected = { item ->
+                state.completeMention(id = item.id, display = item.display, trigger = triggerState)
             }
         )
     }
@@ -438,8 +449,7 @@ val clipboard = LocalHyphenRawClipboard.current ?: LocalClipboard.current
 | `readOnly`          | `Boolean`                   | `false`                       | When `true`, the field cannot be modified but can be focused and copied.                        |
 | `textStyle`         | `TextStyle`                 | `TextStyle(fontSize = 16.sp)` | Typographic style applied to the visible text.                                                  |
 | `styleConfig`       | `HyphenStyleConfig`         | `HyphenStyleConfig()`         | Visual appearance of each `MarkupStyle`.                                                        |
-| `linkConfig`        | `HyphenLinkConfig`          | `HyphenLinkConfig()`          | Interaction configuration for link spans (menus, dialogs, opening URLs).                        |
-| `mentionConfig`     | `HyphenMentionConfig`       | `HyphenMentionConfig()`       | Interaction configuration for mention spans (hover cards, dropdowns, click handlers).          |
+| `interactions`      | `HyphenInteractions`        | `HyphenInteractions()`        | Unified interaction config for links, mentions, inline code, passthrough blocks, and general spans (`hyphenInteractions { ... }`). |
 | `triggerPopup`      | `@Composable (TriggerState) -> Unit` | `{}`                 | Composable content shown in a popup when a trigger is active.                                   |
 | `keyboardOptions`   | `KeyboardOptions`           | Sentences, no autocorrect     | Software keyboard options.                                                                      |
 | `lineLimits`        | `TextFieldLineLimits`       | `TextFieldLineLimits.Default` | Single-line or multi-line behaviour.                                                            |
@@ -483,6 +493,7 @@ val clipboard = LocalHyphenRawClipboard.current ?: LocalClipboard.current
 | `pendingOverrides`            | `Map<MarkupStyle, Boolean>` | Transient style intent applied to the next typed characters.                               |
 | `canUndo` / `canRedo`         | `Boolean`                   | `true` if undo/redo actions are available in the history stack.                            |
 | `activeLinkForEditing`        | `MarkupStyleRange?`         | The link span currently being edited via the built-in dialog.                              |
+| `activeSpanInteraction`       | `SpanInteractionRequest?`   | The span currently showing an active overlay, or opened via `openSpanInteraction(...)`.    |
 | `isFocused`                   | `Boolean`                   | Whether the text field currently has input focus.                                          |
 | `triggerConfigs`              | `List<TriggerConfig>`       | Active autocomplete trigger configurations (e.g. `@` or `#`).                              |
 | `activeTrigger`               | `TriggerState?`             | The current active trigger being typed by the user, if any.                                |
@@ -518,7 +529,7 @@ val clipboard = LocalHyphenRawClipboard.current ?: LocalClipboard.current
 | `strikethroughStyle`     | `SpanStyle(textDecoration = TextDecoration.LineThrough)`                                           |
 | `highlightStyle`         | `SpanStyle(background = Color(0xFFFFEB3B).copy(alpha = 0.4f))`                                     |
 | `inlineCodeStyle`        | `SpanStyle(background = Color.Gray.copy(alpha = 0.15f), fontFamily = FontFamily.Monospace)`        |
-| `blockquoteSpanStyle`    | `SpanStyle(color = Color.Gray)`                                                                    |
+| `blockquoteTextStyle`    | `SpanStyle(color = Color.Gray)`                                                                    |
 | `blockquoteStyle`        | `BlockquoteStyle()`                                                                                |
 | `bulletListStyle`        | `ListItemStyle()`                                                                                  |
 | `orderedListStyle`       | `ListItemStyle()`                                                                                  |
@@ -534,15 +545,22 @@ val clipboard = LocalHyphenRawClipboard.current ?: LocalClipboard.current
 | `mentionStyle`           | `SpanStyle(color = Color(0xFF1976D2), fontWeight = FontWeight.Medium)`                             |
 | `mentionStyles`          | `emptyMap<String, SpanStyle>()`                                                                    |
 
-### `HyphenMentionConfig`
+### `HyphenInteractions` & Typed Scopes
 
-Interaction configuration for mention spans, controlling what happens when they are clicked, hovered, or right-clicked/long-pressed.
+Build a `HyphenInteractions` via constructor or `hyphenInteractions { ... }` DSL. Set `links { defaultUi = false }` for headless link handling.
 
-| Property | Type | Default | Description |
-|:---|:---|:---|:---|
-| `onMentionClick` | `(MarkupStyle.Mention) -> Unit` | `{}` | Callback invoked when a mention span is clicked or tapped. |
-| `hoverCardContent` | `@Composable (MarkupStyle.Mention) -> Unit` | `{}` | Composable content displayed in a popup hover card when hovered. |
-| `dropdownContent` | `@Composable (span: MarkupStyleRange, menuOffset: Offset, onDismiss: () -> Unit) -> Unit` | `null` | Optional context DropdownMenu composable displayed on right-click or long-press. |
+- **`HyphenSpanScope`** (base): `span`, `style`, `displayText`, `rawMarkdown`, `range`, `overlappingSpans`, `trigger`, `inputDevice`, `isReadOnly`, `anchor` (`bounds`, `boundsInRoot`, `boundsInWindow`, `tapOffset`, `layoutDirection`), `state`, `dismiss()`, `openOverlay()`, `copy(text, label)`, `replaceText(newText, keepStyle)`, `removeStyle()`, and `delete()`.
+- **`HyphenLinkScope`**: adds `url`, `follow()`, `edit()`, `update(newText, newUrl)`, `unlink()`, and `copyUrl()`.
+- **`HyphenMentionScope`**: adds `id`, `scheme`, `originalDisplay`, `replaceMention(newDisplay, newScheme, newId)`, and `copyId()`.
+- **`HyphenInlineCodeScope`**: adds `code` and `copyCode()`.
+- **`HyphenPassthroughScope`**: adds `kind: PassthroughKind` and `copyRaw()`.
+- **`HyphenGenericSpanScope`**: covers remaining formatting/heading spans via `other` or `onEvent`.
+
+Only `links` are active out of the box; `mentions`, `inlineCode`, `passthrough`, and `other` stay passive until you register a handler or `onEvent`.
+
+Use `HyphenLinkActions(scope, onDismiss = ...)` to embed the built-in link actions inside a `HyphenSpanPopover`, a Material 3 `ModalBottomSheet`, or a custom dialog, and `HyphenSpanPopover(onDismiss, focusable)` for scroll-tracked, span-anchored popovers.
+
+`HyphenTextState` also exposes `textOf(span)`, `markdownOf(span)`, `removeSpan(span)`, `editLink(span)`, `dismissLinkEdit()`, `openSpanInteraction(...)`, `dismissSpanInteraction()`, `replaceSpanText(span, replacement, keepStyle)`, and `replaceMention(span, newDisplay, newScheme, newId)`.
 
 ### `TriggerSuggestions`
 

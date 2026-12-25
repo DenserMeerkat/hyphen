@@ -15,9 +15,12 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
@@ -29,18 +32,24 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import com.denser.hyphen.model.MarkupStyle
+import com.denser.hyphen.model.SpanInputDevice
+import com.denser.hyphen.model.SpanTrigger
 import com.denser.hyphen.state.HyphenTextState
-import com.denser.hyphen.ui.link.HyphenLinkConfig
 import com.denser.hyphen.ui.style.HyphenStyleConfig
 import com.denser.hyphen.ui.link.LinkEditDialog
+import com.denser.hyphen.ui.interaction.HyphenInteractions
+import com.denser.hyphen.ui.interaction.HyphenLinkScope
+import com.denser.hyphen.ui.interaction.SpanAnchor
+import com.denser.hyphen.ui.interaction.createSpanScope
 import com.denser.hyphen.ui.internal.InlineContentHost
-import com.denser.hyphen.ui.mention.HyphenMentionConfig
+import com.denser.hyphen.ui.internal.writePlainTextClipboard
 import com.denser.hyphen.model.TriggerState
 import com.denser.hyphen.ui.internal.applyMarkdownStyles
 import com.denser.hyphen.ui.internal.handleHardwareKeyEvent
 import com.denser.hyphen.ui.internal.processMarkdownInput
 import com.denser.hyphen.ui.internal.rememberMarkdownClipboard
 import com.denser.hyphen.ui.internal.drawBlockquotes
+import kotlinx.coroutines.launch
 
 /**
  * A markdown-aware text editor that provides rich inline formatting, block-level styles,
@@ -54,8 +63,9 @@ import com.denser.hyphen.ui.internal.drawBlockquotes
  *
  * **Link interactions**
  *
- * Pass a [HyphenLinkConfig] to customise how link taps, context menus, and the edit dialog
- * behave. Omit it (or pass `HyphenLinkConfig()`) to use the built-in UI.
+ * Pass a [HyphenInteractions] (or build one via `hyphenInteractions { ... }`) to customise
+ * span taps, long-presses, hover cards, overlays, and link editing. Omit it to use the
+ * built-in link UI.
  *
  * @param state The [HyphenTextState] that holds text content, spans, selection, and
  *   undo/redo history. Use [com.denser.hyphen.state.rememberHyphenTextState] to create
@@ -65,10 +75,8 @@ import com.denser.hyphen.ui.internal.drawBlockquotes
  * @param readOnly When `true`, the field cannot be modified but can be focused and copied.
  * @param textStyle Typographic style applied to the visible text. Defaults to 16 sp.
  * @param styleConfig Visual configuration for each [com.denser.hyphen.model.MarkupStyle].
- * @param linkConfig Interaction configuration for link spans — custom dropdown menu, custom
- *   edit dialog, and/or a custom URL-open handler. Defaults to built-in UI.
- * @param mentionConfig Interaction configuration for mention spans — provides click handlers,
- *   personalized dropdown menus, and hover card content.
+ * @param interactions Unified interaction configuration for links, mentions, inline code,
+ *   passthrough blocks, and general spans. Defaults to built-in link UI.
  * @param triggerPopup Composable content shown in a popup when a trigger (like @ or #)
  *   is active. Provides the current [TriggerState] for rendering autocomplete suggestions.
  * @param keyboardOptions Software keyboard options. Defaults to sentence capitalisation with
@@ -94,8 +102,7 @@ fun HyphenBasicTextEditor(
     readOnly: Boolean = false,
     textStyle: TextStyle = TextStyle(fontSize = 16.sp),
     styleConfig: HyphenStyleConfig = HyphenStyleConfig(),
-    linkConfig: HyphenLinkConfig = HyphenLinkConfig(),
-    mentionConfig: HyphenMentionConfig = HyphenMentionConfig(),
+    interactions: HyphenInteractions = HyphenInteractions(),
     triggerPopup: @Composable (TriggerState) -> Unit = {},
     showDefaultSuggestionsPopup: Boolean = true,
     keyboardOptions: KeyboardOptions = KeyboardOptions(
@@ -119,14 +126,31 @@ fun HyphenBasicTextEditor(
     val rawClipboard = LocalClipboard.current
     val customClipboard = rememberMarkdownClipboard(state, clipboardLabel)
     val effectiveLayoutDirection = layoutDirection ?: LocalLayoutDirection.current
+    val uriHandler = LocalUriHandler.current
+    val coroutineScope = rememberCoroutineScope()
+    var isPrimaryModifierPressed by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.selection) {
         state.updateSelection(state.selection)
     }
 
-    LaunchedEffect(state.text, state.spans.toList()) {
-        onTextChange?.invoke(state.text)
-        onMarkdownChange?.invoke(state.toMarkdown())
+    var previousPlainText by remember(state) { mutableStateOf(state.text) }
+    var previousMarkdown by remember(state) { mutableStateOf(state.toMarkdown()) }
+
+    LaunchedEffect(state, state.text) {
+        val current = state.text
+        if (current != previousPlainText) {
+            previousPlainText = current
+            onTextChange?.invoke(current)
+        }
+    }
+
+    LaunchedEffect(state, state.text, state.spans.toList()) {
+        val currentMarkdown = state.toMarkdown()
+        if (currentMarkdown != previousMarkdown) {
+            previousMarkdown = currentMarkdown
+            onMarkdownChange?.invoke(currentMarkdown)
+        }
     }
 
     CompositionLocalProvider(
@@ -136,20 +160,26 @@ fun HyphenBasicTextEditor(
     ) {
         var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
 
+        val isSingleLine = lineLimits is TextFieldLineLimits.SingleLine
+        val canEdit = enabled && !readOnly
+
         val wrappedDecorator = TextFieldDecorator { innerTextField ->
             val hostContent = @Composable {
                 InlineContentHost(
                     state = state,
                     textLayoutResult = { textLayoutResult },
                     scrollState = scrollState,
-                    linkConfig = linkConfig,
-                    mentionConfig = mentionConfig,
+                    isSingleLine = isSingleLine,
+                    enabled = enabled,
+                    readOnly = readOnly,
+                    isPrimaryModifierPressed = isPrimaryModifierPressed,
+                    interactions = interactions,
                     triggerPopup = triggerPopup,
                     showDefaultSuggestionsPopup = showDefaultSuggestionsPopup,
                     textStyle = textStyle,
                     modifier = Modifier
                         .clipToBounds()
-                        .drawBlockquotes(state, styleConfig, { textLayoutResult }, scrollState, horizontalPadding)
+                        .drawBlockquotes(state, styleConfig, { textLayoutResult }, scrollState, horizontalPadding, isSingleLine)
                         .padding(horizontal = horizontalPadding),
                 ) {
                     innerTextField()
@@ -168,9 +198,19 @@ fun HyphenBasicTextEditor(
         BasicTextField(
             state = state.textFieldState,
             modifier = modifier
-                .onPreviewKeyEvent { event -> handleHardwareKeyEvent(event, state, styleConfig) }
+                .onPreviewKeyEvent { event ->
+                    isPrimaryModifierPressed = enabled && (event.isCtrlPressed || event.isMetaPressed)
+                    handleHardwareKeyEvent(
+                        event = event,
+                        state = state,
+                        styleConfig = styleConfig,
+                        canEdit = canEdit,
+                        isSingleLine = isSingleLine,
+                    )
+                }
                 .onFocusChanged { focusState ->
                     state.isFocused = focusState.isFocused
+                    if (!focusState.isFocused) isPrimaryModifierPressed = false
                 },
             enabled = enabled,
             readOnly = readOnly,
@@ -195,21 +235,45 @@ fun HyphenBasicTextEditor(
     }
 
     val activeLink = state.activeLinkForEditing
-    if (activeLink != null && linkConfig.dialogContent == null) {
+    if (activeLink != null && enabled && !readOnly) {
         val linkStyle = activeLink.style as? MarkupStyle.Link
         if (linkStyle != null) {
-            val currentText = state.textFieldState.text
-                .substring(activeLink.start.coerceAtMost(state.text.length),
-                    activeLink.end.coerceAtMost(state.text.length))
-            LinkEditDialog(
-                initialText = currentText,
-                initialUrl = linkStyle.url,
-                onDismiss = { state.activeLinkForEditing = null },
-                onConfirm = { newText, newUrl ->
-                    state.updateLink(activeLink, newText, newUrl)
-                    state.activeLinkForEditing = null
-                },
-            )
+            val customDialog = interactions.links.editDialogContent
+            when {
+                customDialog != null -> {
+                    val dialogScope = createSpanScope(
+                        span = activeLink,
+                        overlappingSpans = listOf(activeLink),
+                        trigger = SpanTrigger.Programmatic,
+                        inputDevice = SpanInputDevice.Programmatic,
+                        isReadOnly = readOnly,
+                        anchor = SpanAnchor.empty(effectiveLayoutDirection),
+                        state = state,
+                        onDismiss = { state.dismissLinkEdit() },
+                        onOpenOverlay = {},
+                        onCopyText = { label, text ->
+                            coroutineScope.launch {
+                                writePlainTextClipboard(rawClipboard, label, text)
+                            }
+                        },
+                        onFollowUrl = { url ->
+                            interactions.links.onFollow?.invoke(url) ?: uriHandler.openUri(url)
+                        },
+                    ) as HyphenLinkScope
+                    customDialog(dialogScope)
+                }
+                interactions.links.defaultUi -> {
+                    LinkEditDialog(
+                        initialText = state.textOf(activeLink),
+                        initialUrl = linkStyle.url,
+                        onDismiss = { state.dismissLinkEdit() },
+                        onConfirm = { newText, newUrl ->
+                            state.updateLink(activeLink, newText, newUrl)
+                            state.dismissLinkEdit()
+                        },
+                    )
+                }
+            }
         }
     }
 }

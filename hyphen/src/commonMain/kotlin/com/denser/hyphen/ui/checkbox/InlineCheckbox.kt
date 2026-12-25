@@ -29,6 +29,7 @@ internal fun InlineCheckbox(
     startIndex: Int,
     state: HyphenTextState,
     textStyle: TextStyle,
+    interactive: Boolean = true,
 ) {
     val fontSize = textStyle.fontSize.takeIf { it.isSp } ?: 16.sp
     val ratio = fontSize.value / 16f
@@ -40,14 +41,15 @@ internal fun InlineCheckbox(
             Checkbox(
                 checked = style is MarkupStyle.CheckboxChecked,
                 onCheckedChange = null,
-                enabled = true
+                enabled = interactive,
             )
 
             Box(
                 modifier = Modifier
                     .size(24.dp)
-                    .pointerHoverIcon(PointerIcon.Hand)
+                    .then(if (interactive) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
                     .clickable(
+                        enabled = interactive,
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                         onClick = { state.toggleCheckbox(startIndex) }

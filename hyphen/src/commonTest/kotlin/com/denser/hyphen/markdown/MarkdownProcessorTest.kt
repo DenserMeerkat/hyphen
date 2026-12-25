@@ -210,7 +210,7 @@ class MarkdownProcessorTest {
 
     @Test
     fun `process handles nested inline styles correctly`() {
-        val text = "***__nestedformatting__***"
+        val text = "***<u>nestedformatting</u>***"
         val result = MarkdownProcessor.process(text, cursorPosition = 0)
         assertNotNull(result)
         assertEquals("nestedformatting", result.cleanText)
@@ -223,5 +223,193 @@ class MarkdownProcessorTest {
         assertNotNull(boldSpan)
         assertNotNull(italicSpan)
         assertNotNull(underlineSpan)
+    }
+
+    @Test
+    fun `parses bold with double asterisks and double underscores per CommonMark`() {
+        val res = MarkdownProcessor.process("**Bold1** and __Bold2__", cursorPosition = 0)
+        assertNotNull(res)
+        assertEquals("Bold1 and Bold2", res.cleanText)
+        assertEquals(2, res.newSpans.count { it.style == MarkupStyle.Bold })
+        assertEquals(0, res.newSpans.count { it.style == MarkupStyle.Underline })
+    }
+
+    @Test
+    fun `parses underline via u html tags including nested formatting and ignores empty or unclosed tags`() {
+        val withInnerBold = MarkdownProcessor.process("<U>**Hello**</U>", cursorPosition = 16)
+        assertNotNull(withInnerBold)
+        assertEquals("Hello", withInnerBold.cleanText)
+        assertEquals(1, withInnerBold.newSpans.count { it.style == MarkupStyle.Underline && it.start == 0 && it.end == 5 })
+        assertEquals(1, withInnerBold.newSpans.count { it.style == MarkupStyle.Bold && it.start == 0 && it.end == 5 })
+        assertEquals(true, MarkupStyle.Underline in withInnerBold.explicitlyClosedStyles)
+
+        assertNull(MarkdownProcessor.process("<u>not closed", cursorPosition = 0))
+        assertNull(MarkdownProcessor.process("<u></u>", cursorPosition = 0))
+    }
+
+    @Test
+    fun `parses highlight, strikethrough, and ignores single tilde`() {
+        val res = MarkdownProcessor.process("==Highlight== and ~~Strike~~ and ~10 ~20", cursorPosition = 0)
+        assertNotNull(res)
+        assertEquals("Highlight and Strike and ~10 ~20", res.cleanText)
+        assertEquals(1, res.newSpans.count { it.style == MarkupStyle.Highlight && it.start == 0 && it.end == 9 })
+        assertEquals(1, res.newSpans.count { it.style == MarkupStyle.Strikethrough && it.start == 14 && it.end == 20 })
+    }
+
+    @Test
+    fun `inline code protects bold, underline, and mentions from parsing`() {
+        val res = MarkdownProcessor.process(
+            "`**not bold** and <u>not u</u> and @alice`",
+            cursorPosition = 0,
+            triggerConfigs = listOf(TriggerConfig("@", "user")),
+        )
+        assertNotNull(res)
+        assertEquals("**not bold** and <u>not u</u> and @alice", res.cleanText)
+        assertEquals(1, res.newSpans.size)
+        assertEquals(MarkupStyle.InlineCode, res.newSpans.first().style)
+    }
+
+    @Test
+    fun `multi-backtick inline code strips outer backticks and inner boundary spaces`() {
+        val res = MarkdownProcessor.process("`` `code` ``", cursorPosition = 0)
+        assertNotNull(res)
+        assertEquals("`code`", res.cleanText)
+        assertEquals(1, res.newSpans.size)
+        assertEquals(MarkupStyle.InlineCode, res.newSpans.first().style)
+        assertEquals(0, res.newSpans.first().start)
+        assertEquals(6, res.newSpans.first().end)
+    }
+
+    @Test
+    fun `backslash escapes prevent formatting while preserving literal backslash`() {
+        assertNull(MarkdownProcessor.process("""\*not italic\* and \[not link\](example)""", cursorPosition = 0))
+
+        val withUrl = MarkdownProcessor.process("""\[not link\](https://a.com)""", cursorPosition = 0)
+        assertNotNull(withUrl)
+        assertEquals("""\[not link\](https://a.com)""", withUrl.cleanText)
+        assertEquals(MarkupStyle.Link("https://a.com"), withUrl.newSpans.single().style)
+        assertEquals(13, withUrl.newSpans.single().start)
+    }
+
+    @Test
+    fun `links preserve underscores in url, strip title, unwrap angle brackets, and protect badges`() {
+        val underscoreUrl = MarkdownProcessor.process("""[doc](https://a.com/foo_bar_baz "Title")""", cursorPosition = 0)
+        assertNotNull(underscoreUrl)
+        assertEquals("doc", underscoreUrl.cleanText)
+        assertEquals(MarkupStyle.Link("https://a.com/foo_bar_baz"), underscoreUrl.newSpans.single().style)
+
+        val angleUrl = MarkdownProcessor.process("[space](<https://a.com/foo bar>)", cursorPosition = 0)
+        assertNotNull(angleUrl)
+        assertEquals("space", angleUrl.cleanText)
+        assertEquals(MarkupStyle.Link("https://a.com/foo bar"), angleUrl.newSpans.single().style)
+
+        assertNull(MarkdownProcessor.process("[](https://a.com)", cursorPosition = 0))
+
+        val badge = MarkdownProcessor.process("[![badge](https://img.png)](https://a.com)", cursorPosition = 0)
+        assertNotNull(badge)
+        assertEquals("[![badge](https://img.png)](https://a.com)", badge.cleanText)
+        assertEquals(true, badge.newSpans.single().style is MarkupStyle.Passthrough)
+    }
+
+    @Test
+    fun `gfm autolinks convert bare http and https urls while ignoring emails`() {
+        val res = MarkdownProcessor.process("Visit https://example.com or email user@example.com", cursorPosition = 0)
+        assertNotNull(res)
+        assertEquals("Visit https://example.com or email user@example.com", res.cleanText)
+        val link = res.newSpans.single()
+        assertEquals(MarkupStyle.Link("https://example.com"), link.style)
+        assertEquals(6, link.start)
+        assertEquals(25, link.end)
+    }
+
+    @Test
+    fun `disables indented code blocks and setext headings`() {
+        assertNull(MarkdownProcessor.process("    four spaces not code", cursorPosition = 0))
+        val hr = MarkdownProcessor.process("Title\n---", cursorPosition = 0)
+        assertNotNull(hr)
+        assertEquals("Title\n---", hr.cleanText)
+        assertEquals(0, hr.newSpans.count { it.style == MarkupStyle.H2 })
+        assertEquals(true, hr.newSpans.any { it.style is MarkupStyle.Passthrough })
+    }
+
+    @Test
+    fun `empty atx heading stays literal until text is entered`() {
+        assertNull(MarkdownProcessor.process("# ", cursorPosition = 0))
+        val withText = MarkdownProcessor.process("# H", cursorPosition = 0)
+        assertNotNull(withText)
+        assertEquals("H", withText.cleanText)
+        assertEquals(MarkupStyle.H1, withText.newSpans.single().style)
+    }
+
+    @Test
+    fun `blockquotes require space after gt and suppress nested headings or lists`() {
+        assertNull(MarkdownProcessor.process(">5 is not a quote", cursorPosition = 0))
+
+        val multi = MarkdownProcessor.process("> line 1\n> # heading\n> - bullet", cursorPosition = 0)
+        assertNotNull(multi)
+        assertEquals("> line 1\n> # heading\n> - bullet", multi.cleanText)
+        assertEquals(3, multi.newSpans.count { it.style == MarkupStyle.Blockquote })
+        assertEquals(0, multi.newSpans.count { it.style == MarkupStyle.H1 })
+        assertEquals(0, multi.newSpans.count { it.style == MarkupStyle.BulletList })
+    }
+
+    @Test
+    fun `lists, checkboxes, nbsp, unicode bullets, and paren ordered lists adhere to invariants`() {
+        val text = "•\u00A0Unicode\n  - [x] Done\n    continued\n1) Paren ignored\n1. Dot ordered"
+        val res = MarkdownProcessor.process(text, cursorPosition = 0)
+        assertNotNull(res)
+        assertEquals(text, res.cleanText)
+        assertEquals(1, res.newSpans.count { it.style == MarkupStyle.BulletList && it.start == 0 && it.end == 9 })
+        assertEquals(1, res.newSpans.count { it.style == MarkupStyle.CheckboxChecked && it.start == 12 && it.end == 22 })
+        assertEquals(1, res.newSpans.count { it.style == MarkupStyle.OrderedList && it.start == 54 })
+        assertEquals(1, res.newSpans.count { it.style == MarkupStyle.OrderedList })
+    }
+
+    @Test
+    fun `deeply indented root list items and deferred live-typing emphasis markers behave accurately`() {
+        val deepList = MarkdownProcessor.process("    1. Subitem", cursorPosition = 0)
+        assertNotNull(deepList)
+        assertEquals(MarkupStyle.OrderedList, deepList.newSpans.single().style)
+
+        assertNull(MarkdownProcessor.process("**b*", cursorPosition = 4))
+    }
+
+    @Test
+    fun `fenced code blocks and gfm tables at eof parse as passthrough`() {
+        val doc = "```\n\n```\n\n| A | B |\n| --- | --- |\n| 1 | 2 |"
+        val res = MarkdownProcessor.process(doc, cursorPosition = 0)
+        assertNotNull(res)
+        assertEquals(2, res.newSpans.count { it.style is MarkupStyle.Passthrough })
+    }
+
+    @Test
+    fun `mentions and bare triggers work alongside bold, brackets, and spaces in id`() {
+        val triggers = listOf(
+            TriggerConfig("@", "user"),
+            TriggerConfig("#", "tag"),
+            TriggerConfig("{", "var", endTrigger = "}"),
+            TriggerConfig("{{", "var", endTrigger = "}}"),
+        )
+        val doc = "**@Alice** and [foo {var}](var:1) and [@John](user:id with space) and {{dyn}} #bug"
+        val res = MarkdownProcessor.process(doc, cursorPosition = 0, triggerConfigs = triggers)
+        assertNotNull(res)
+        assertEquals("@Alice and foo {var} and @John and {{dyn}} #bug", res.cleanText)
+        val mentions = res.newSpans.mapNotNull { it.style as? MarkupStyle.Mention }
+        assertEquals(true, mentions.any { it.scheme == "user" && it.id == "Alice" })
+        assertEquals(true, mentions.any { it.scheme == "var" && it.id == "1" && it.display == "foo {var}" })
+        assertEquals(true, mentions.any { it.scheme == "user" && it.id == "id with space" })
+        assertEquals(true, mentions.any { it.scheme == "var" && it.id == "dyn" && it.display == "{{dyn}}" })
+        assertEquals(true, mentions.any { it.scheme == "tag" && it.id == "bug" })
+    }
+
+    @Test
+    fun `utf16 emoji surrogate pairs align span and cursor offsets`() {
+        val res = MarkdownProcessor.process("👋 **bold**", cursorPosition = 11)
+        assertNotNull(res)
+        assertEquals("👋 bold", res.cleanText)
+        assertEquals(7, res.newCursorPosition)
+        val bold = res.newSpans.single()
+        assertEquals(3, bold.start)
+        assertEquals(7, bold.end)
     }
 }

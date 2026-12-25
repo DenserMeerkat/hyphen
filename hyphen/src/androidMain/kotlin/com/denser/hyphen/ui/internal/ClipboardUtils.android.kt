@@ -5,15 +5,21 @@ import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.Clipboard
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
-import com.denser.hyphen.model.MarkupStyleRange
 import com.denser.hyphen.state.HyphenTextState
+
+@OptIn(ExperimentalComposeUiApi::class)
+internal actual suspend fun writePlainTextClipboard(
+    clipboard: Clipboard,
+    label: String,
+    text: String,
+) {
+    clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(label, text)))
+}
 
 @Composable
 internal actual fun rememberMarkdownClipboard(
@@ -21,19 +27,9 @@ internal actual fun rememberMarkdownClipboard(
     clipboardLabel: String,
 ): Clipboard {
     val context = LocalContext.current
+    val snapshot = rememberCopiedSelectionSnapshot(state, clearOnCollapse = false)
 
-    var lastKnownSelection by remember { mutableStateOf(state.selection) }
-    var lastKnownText by remember { mutableStateOf(state.text) }
-    var lastKnownSpans by remember { mutableStateOf<List<MarkupStyleRange>>(emptyList()) }
-
-    val currentSel = state.selection
-    if (currentSel.start != currentSel.end) {
-        lastKnownSelection = currentSel
-        lastKnownText = state.text
-        lastKnownSpans = state.spans.toList()
-    }
-
-    DisposableEffect(Unit) {
+    DisposableEffect(state, clipboardLabel, snapshot) {
         val clipboardManager = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         var lastMarkdownWrite: String? = null
 
@@ -43,9 +39,9 @@ internal actual fun rememberMarkdownClipboard(
             val markdown = markdownForCopiedClip(
                 clipText = clipboardManager.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text,
                 lastMarkdownWrite = lastMarkdownWrite,
-                text = lastKnownText,
-                spans = lastKnownSpans,
-                selection = lastKnownSelection,
+                text = snapshot.text,
+                spans = snapshot.spans,
+                selection = snapshot.selection,
             ) ?: return@OnPrimaryClipChangedListener
 
             lastMarkdownWrite = markdown

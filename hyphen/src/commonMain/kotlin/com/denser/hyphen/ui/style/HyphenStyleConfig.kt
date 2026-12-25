@@ -58,7 +58,7 @@ data class ListItemStyle(
  * @property strikethroughStyle Applied to [com.denser.hyphen.model.MarkupStyle.Strikethrough] spans.
  * @property highlightStyle Applied to [com.denser.hyphen.model.MarkupStyle.Highlight] spans.
  * @property inlineCodeStyle Applied to [com.denser.hyphen.model.MarkupStyle.InlineCode] spans.
- * @property blockquoteSpanStyle Applied to [com.denser.hyphen.model.MarkupStyle.Blockquote] spans.
+ * @property blockquoteTextStyle Applied to [com.denser.hyphen.model.MarkupStyle.Blockquote] spans.
  * @property bulletListStyle Controls bullet list item appearance (prefix + content).
  * @property orderedListStyle Controls ordered list item appearance (prefix + content).
  * @property checkboxCheckedStyle [SpanStyle] applied to the **label text** of checked
@@ -86,7 +86,7 @@ data class HyphenStyleConfig(
         background = Color.Gray.copy(alpha = 0.15f),
         fontFamily = FontFamily.Monospace,
     ),
-    val blockquoteSpanStyle: SpanStyle = SpanStyle(
+    val blockquoteTextStyle: SpanStyle = SpanStyle(
         color = Color.Gray,
     ),
     val bulletListStyle: ListItemStyle = ListItemStyle(),

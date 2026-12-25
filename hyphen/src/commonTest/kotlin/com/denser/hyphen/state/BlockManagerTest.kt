@@ -332,4 +332,37 @@ class BlockStyleManagerTest {
 
         assertEquals("  - Some indented text", state.text.toString())
     }
+
+    @Test
+    fun `hasBlockStyle and prefix helpers support nbsp, alternate bullets, and reject 1) paren lists`() {
+        val text = "•\u00A0Unicode bullet\n*\u00A0[x]\u00A0Checked nbsp\n>\u00A0Nbsp quote\n1) Not dot ordered"
+
+        assertTrue(BlockStyleManager.hasBlockStyle(text, TextRange(3), MarkupStyle.BulletList))
+        assertTrue(BlockStyleManager.hasBlockStyle(text, TextRange(20), MarkupStyle.CheckboxChecked))
+        assertTrue(BlockStyleManager.hasBlockStyle(text, TextRange(40), MarkupStyle.Blockquote))
+        assertFalse(BlockStyleManager.hasBlockStyle(text, TextRange(55), MarkupStyle.OrderedList))
+    }
+
+    @Test
+    fun `applyBlockStyle converts checkbox to bullet instead of deleting it`() {
+        val state = TextFieldState("- [ ] Task")
+
+        state.edit {
+            BlockStyleManager.applyBlockStyle(this, emptyList(), TextRange(5), MarkupStyle.BulletList)
+        }
+
+        assertEquals("- Task", state.text.toString())
+    }
+
+    @Test
+    fun `applyBlockStyle preserves parent ordered list numbering across nested bullet items`() {
+        val text = "1. First\n  - Nested bullet\nSecond"
+        val state = TextFieldState(text)
+
+        state.edit {
+            BlockStyleManager.applyBlockStyle(this, emptyList(), TextRange(text.length - 1), MarkupStyle.OrderedList)
+        }
+
+        assertEquals("1. First\n  - Nested bullet\n2. Second", state.text.toString())
+    }
 }

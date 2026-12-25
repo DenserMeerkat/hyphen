@@ -29,7 +29,15 @@ import hyphen.sample.shared.generated.resources.bolt_24dp
 import hyphen.sample.shared.generated.resources.label_24dp
 import hyphen.sample.shared.generated.resources.person_24dp
 import hyphen.sample.shared.generated.resources.restore_page_24dp
+import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.painterResource
+
+private fun triggerIcon(trigger: String): DrawableResource = when (trigger) {
+    "@" -> Res.drawable.person_24dp
+    "#" -> Res.drawable.label_24dp
+    "{", "{{" -> Res.drawable.bolt_24dp
+    else -> Res.drawable.restore_page_24dp
+}
 
 fun getSuggestionsForTrigger(trigger: TriggerState): List<String> {
     val list = when (trigger.config.trigger) {
@@ -64,15 +72,7 @@ fun SampleTriggerPopup(
             },
             icon = {
                 Icon(
-                    painterResource(
-                        when(trigger.config.trigger) {
-                            "@" -> Res.drawable.person_24dp
-                            "#" -> Res.drawable.label_24dp
-                            "{" -> Res.drawable.bolt_24dp
-                            "{{" -> Res.drawable.bolt_24dp
-                            else -> Res.drawable.restore_page_24dp
-                        }
-                    ),
+                    painterResource(triggerIcon(trigger.config.trigger)),
                     contentDescription = null,
                     modifier = Modifier.size(18.dp),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant
@@ -147,15 +147,7 @@ fun SuggestionsBottomBar(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Icon(
-                            painter = painterResource(
-                                when (trigger.config.trigger) {
-                                    "@" -> Res.drawable.person_24dp
-                                    "#" -> Res.drawable.label_24dp
-                                    "{" -> Res.drawable.bolt_24dp
-                                    "{{" -> Res.drawable.bolt_24dp
-                                    else -> Res.drawable.restore_page_24dp
-                                }
-                            ),
+                            painter = painterResource(triggerIcon(trigger.config.trigger)),
                             contentDescription = null,
                             modifier = Modifier.size(16.dp),
                             tint = MaterialTheme.colorScheme.primary

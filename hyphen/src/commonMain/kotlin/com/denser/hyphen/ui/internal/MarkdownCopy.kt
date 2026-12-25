@@ -1,10 +1,81 @@
 package com.denser.hyphen.ui.internal
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.Clipboard
+import androidx.compose.ui.platform.NativeClipboard
 import androidx.compose.ui.text.TextRange
 import com.denser.hyphen.markdown.MarkdownSerializer
-import com.denser.hyphen.model.MarkupStyle
 import com.denser.hyphen.model.MarkupStyleRange
-import com.denser.hyphen.model.TextRangeWith
+import com.denser.hyphen.state.HyphenTextState
+
+internal expect suspend fun writePlainTextClipboard(
+    clipboard: Clipboard,
+    label: String,
+    text: String,
+)
+
+internal class CopiedSelectionSnapshot(state: HyphenTextState) {
+    var selection by mutableStateOf(state.selection)
+    var text by mutableStateOf(state.text)
+    var spans by mutableStateOf<List<MarkupStyleRange>>(emptyList())
+
+    fun sync(state: HyphenTextState, clearOnCollapse: Boolean) {
+        if ((clearOnCollapse && state.isFocused) || state.selection.start != state.selection.end) {
+            selection = state.selection
+            text = state.text
+            spans = state.spans.toList()
+        }
+    }
+
+    fun serializeOrNull(): String? {
+        val start = minOf(selection.start, selection.end)
+        val end = maxOf(selection.start, selection.end)
+        if (start >= end || end > text.length) return null
+        return MarkdownSerializer.serialize(text, spans, start, end)
+    }
+}
+
+@Composable
+internal fun rememberCopiedSelectionSnapshot(
+    state: HyphenTextState,
+    clearOnCollapse: Boolean = true,
+): CopiedSelectionSnapshot {
+    val snapshot = remember(state) { CopiedSelectionSnapshot(state) }
+    snapshot.sync(state, clearOnCollapse)
+    return snapshot
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+internal fun rememberDelegatingMarkdownClipboard(
+    originalClipboard: Clipboard,
+    snapshot: CopiedSelectionSnapshot,
+    onWriteMarkdown: suspend (String) -> Boolean,
+): Clipboard {
+    val currentWrite by rememberUpdatedState(onWriteMarkdown)
+    return remember(originalClipboard, snapshot) {
+        object : Clipboard {
+            override suspend fun getClipEntry(): ClipEntry? = originalClipboard.getClipEntry()
+
+            override suspend fun setClipEntry(clipEntry: ClipEntry?) {
+                val markdown = if (clipEntry != null) snapshot.serializeOrNull() else null
+                if (markdown == null || !currentWrite(markdown)) {
+                    originalClipboard.setClipEntry(clipEntry)
+                }
+            }
+
+            override val nativeClipboard: NativeClipboard
+                get() = originalClipboard.nativeClipboard
+        }
+    }
+}
 
 /**
  * Returns the Markdown to put on the clipboard in place of [clipText], or `null` if the clip is
@@ -37,30 +108,4 @@ internal fun copiedPlainText(
     spans: List<MarkupStyleRange>,
     start: Int,
     end: Int,
-): String {
-    val prefixes = spans.mapNotNull { span ->
-        when (span.style) {
-            is MarkupStyle.CheckboxUnchecked, is MarkupStyle.CheckboxChecked ->
-                TextRangeWith(span.start, span.start + 6, "  ")
-
-            is MarkupStyle.Blockquote -> {
-                val next = text.getOrNull(span.start + 1)
-                TextRangeWith(span.start, span.start + if (next == ' ' || next == ' ') 2 else 1, "")
-            }
-
-            else -> null
-        }
-    }.sortedBy { it.start }
-
-    val builder = StringBuilder(end - start)
-    var index = start
-    for (prefix in prefixes) {
-        if (prefix.end <= index) continue
-        if (prefix.start >= end) break
-        if (prefix.start > index) builder.appendRange(text, index, prefix.start)
-        builder.append(prefix.value)
-        index = prefix.end
-    }
-    if (index < end) builder.appendRange(text, index, end)
-    return builder.toString()
-}
+): String = VisualTransform.plainCopiedText(text, spans, start, end)

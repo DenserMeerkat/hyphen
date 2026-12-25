@@ -12,9 +12,9 @@ package com.denser.hyphen.model
  *
  * | Style | Markdown syntax | Visual effect |
  * |---|---|---|
- * | [Bold] | `**text**` | Heavy font weight |
+ * | [Bold] | `**text**` or `__text__` | Heavy font weight |
  * | [Italic] | `*text*` or `_text_` | Oblique font style |
- * | [Underline] | `__text__` | Underline decoration |
+ * | [Underline] | `<u>text</u>` | Underline decoration |
  * | [Strikethrough] | `~~text~~` | Line-through decoration |
  * | [InlineCode] | `` `text` `` | Monospace, highlighted background |
  * | [Highlight] | `==text==` | Coloured background highlight |
@@ -36,13 +36,13 @@ package com.denser.hyphen.model
  */
 sealed interface MarkupStyle {
 
-    /** Bold text. Serialized as `**text**`. */
+    /** Bold text. Serialized as `**text**` (also parses `__text__`). */
     data object Bold : MarkupStyle
 
     /** Italic text. Serialized as `*text*` or `_text_`. */
     data object Italic : MarkupStyle
 
-    /** Underlined text. Serialized as `__text__`. */
+    /** Underlined text. Serialized as `<u>text</u>`. */
     data object Underline : MarkupStyle
 
     /** Struck-through text. Serialized as `~~text~~`. */

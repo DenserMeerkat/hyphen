@@ -151,7 +151,7 @@ private val DEMO_TEXT = """
     ### Heading 3
     **H1-H6 supported**
     
-    This is a paragraph with **Bold**, *Italic*, __Underline__, ~~Strikethrough~~, ==Highlight==, `Inline Code`, and [Links](https://github.com/densermeerkat/hyphen).
+    This is a paragraph with **Bold**, *Italic*, <u>Underline</u>, ~~Strikethrough~~, ==Highlight==, `Inline Code`, and [Links](https://github.com/densermeerkat/hyphen).
 
     > This is a blockquote. Nested text can also be **bold** inside quotes.
 
@@ -173,7 +173,7 @@ private val DEMO_TEXT_ARABIC = """
     ### عنوان 3
     **العناوين مدعومة من H1 إلى H6**
 
-    هذه فقرة تحتوي على **خط عريض**، *خط مائل*، __تحته خط__، ~~مشطوب~~، ==تمييز==، `كود برمجي`، و [روابط](https://github.com/densermeerkat/hyphen).
+    هذه فقرة تحتوي على **خط عريض**، *خط مائل*، <u>تحته خط</u>، ~~مشطوب~~، ==تمييز==، `كود برمجي`، و [روابط](https://github.com/densermeerkat/hyphen).
 
     > هذا اقتباس. يمكن أيضاً كتابة نص **عريض** داخل الاقتباسات.
 

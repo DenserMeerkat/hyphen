@@ -184,7 +184,7 @@ class PlaygroundState {
                 fontWeight = if (headingBold) FontWeight.SemiBold else FontWeight.Normal,
             ),
 
-            blockquoteSpanStyle = if (useBlockquoteTextColorOverride) {
+            blockquoteTextStyle = if (useBlockquoteTextColorOverride) {
                 SpanStyle(
                     color = blockquoteTextColor,
                     fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,

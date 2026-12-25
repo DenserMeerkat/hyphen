@@ -3,10 +3,12 @@ package com.denser.hyphen.ui.internal
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.insert
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.text.TextRange
 import com.denser.hyphen.state.HyphenTextState
 import com.denser.hyphen.ui.internal.processMarkdownInput
 import com.denser.hyphen.model.MarkupStyle
+import com.denser.hyphen.model.TriggerConfig
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -294,5 +296,81 @@ class EditorExtensionsTest {
         assertEquals(1, headingSpans.size)
         assertEquals(0, headingSpans[0].start)
         assertEquals(6, headingSpans[0].end)
+    }
+
+    @Test
+    fun testProcessMarkdownInput_backspaceOnEmptyBlockquoteLineStart_clearsBlockquoteSpan() {
+        val initialText = "Hello\n> "
+        val state = HyphenTextState(initialText = initialText)
+        state.setMarkdown(initialText)
+        state.textFieldState.edit {
+            this.selection = TextRange(6)
+        }
+
+        val bufferState = TextFieldState("Hello> ")
+        bufferState.edit {
+            processMarkdownInput(state = state, buffer = this)
+        }
+
+        assertEquals("Hello\n", bufferState.text.toString())
+        assertTrue(state.spans.none { it.style is MarkupStyle.Blockquote })
+    }
+
+    @Test
+    fun testProcessMarkdownInput_backspaceOnIndentedCheckboxPrefix_clearsPrefix() {
+        val text = "  - [ ] Task"
+        val state = HyphenTextState(initialText = text)
+        state.textFieldState.edit {
+            this.selection = TextRange(8)
+        }
+
+        val bufferState = TextFieldState("  - [ ]Task")
+        bufferState.edit {
+            processMarkdownInput(state = state, buffer = this)
+        }
+
+        assertEquals("  Task", bufferState.text.toString())
+    }
+
+    @Test
+    fun testHandleEditorKey_readOnlyBlocksMutationsButAllowsEscape() {
+        val state = HyphenTextState("Open [Docs](https://kotlinlang.org) now")
+        val linkSpan = state.spans.first { it.style is MarkupStyle.Link }
+        state.textFieldState.edit { selection = TextRange(0, 4) }
+        state.updateSelection(TextRange(0, 4))
+
+        assertTrue(!handleEditorKey(Key.B, isPrimaryModifier = true, isShift = false, isAlt = false, state = state, canEdit = false))
+        assertTrue(!handleEditorKey(Key.Enter, isPrimaryModifier = false, isShift = false, isAlt = false, state = state, canEdit = false))
+        assertTrue(!handleEditorKey(Key.Tab, isPrimaryModifier = false, isShift = false, isAlt = false, state = state, canEdit = false))
+        assertTrue(!handleEditorKey(Key.K, isPrimaryModifier = true, isShift = false, isAlt = false, state = state, canEdit = false))
+        assertTrue(state.spans.none { it.style == MarkupStyle.Bold })
+        assertTrue(state.text == "Open Docs now")
+
+        state.openSpanInteraction(linkSpan)
+        assertTrue(handleEditorKey(Key.Escape, isPrimaryModifier = false, isShift = false, isAlt = false, state = state, canEdit = false))
+        assertTrue(state.activeSpanInteraction == null)
+
+        state.editLink(linkSpan)
+        assertTrue(handleEditorKey(Key.Escape, isPrimaryModifier = false, isShift = false, isAlt = false, state = state, canEdit = false))
+        assertTrue(state.activeLinkForEditing == null)
+    }
+
+    @Test
+    fun testHandleEditorKey_singleLineAndEmptyTriggerEnter() {
+        val state = HyphenTextState("Hello", listOf(TriggerConfig("@", "user")))
+        state.textFieldState.edit { selection = TextRange(5) }
+        state.updateSelection(TextRange(5))
+
+        assertTrue(!handleEditorKey(Key.Enter, isPrimaryModifier = false, isShift = false, isAlt = false, state = state, isSingleLine = true))
+        assertEquals("Hello", state.text)
+
+        state.activateTrigger(TriggerConfig("@", "user"), "nomatch")
+        state.suggestionCount = 0
+        assertTrue(!handleEditorKey(Key.Enter, isPrimaryModifier = false, isShift = false, isAlt = false, state = state))
+        assertTrue(!state.suggestionSelectionRequested)
+
+        state.suggestionCount = 2
+        assertTrue(handleEditorKey(Key.Enter, isPrimaryModifier = false, isShift = false, isAlt = false, state = state))
+        assertTrue(state.suggestionSelectionRequested)
     }
 }
