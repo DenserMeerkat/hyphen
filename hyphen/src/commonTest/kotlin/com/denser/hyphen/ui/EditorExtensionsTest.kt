@@ -373,4 +373,48 @@ class EditorExtensionsTest {
         assertTrue(handleEditorKey(Key.Enter, isPrimaryModifier = false, isShift = false, isAlt = false, state = state))
         assertTrue(state.suggestionSelectionRequested)
     }
+
+    @Test
+    fun testProcessMarkdownInput_pasteDividerWithLeadingNewline_preservesContent() {
+        val text = "Hello"
+        val state = HyphenTextState(initialText = text)
+        state.textFieldState.setTextAndPlaceCursorAtEnd(text)
+
+        val bufferState = TextFieldState(text)
+        bufferState.edit {
+            insert(length, "\n---")
+            processMarkdownInput(state = state, buffer = this)
+        }
+
+        assertEquals("Hello\n---", bufferState.text.toString())
+        assertTrue(state.spans.any { it.style is MarkupStyle.Passthrough && it.style.rawMarkdown == "---" })
+    }
+
+    @Test
+    fun testProcessMarkdownInput_pasteLeadingNewlineOnListAndHeading_doesNotTriggerSoftEnter() {
+        val listText = "- Item 1"
+        val listState = HyphenTextState(initialText = listText)
+        listState.textFieldState.setTextAndPlaceCursorAtEnd(listText)
+
+        val listBuffer = TextFieldState(listText)
+        listBuffer.edit {
+            insert(length, "\n---\n")
+            processMarkdownInput(state = listState, buffer = this)
+        }
+
+        assertEquals("- Item 1\n---\n", listBuffer.text.toString())
+        assertTrue(listState.spans.any { it.style is MarkupStyle.Passthrough && it.style.rawMarkdown == "---" })
+
+        val headingState = HyphenTextState(initialText = "Intro")
+        headingState.textFieldState.setTextAndPlaceCursorAtEnd("Intro")
+
+        val headingBuffer = TextFieldState("Intro")
+        headingBuffer.edit {
+            insert(length, "\n# Title")
+            processMarkdownInput(state = headingState, buffer = this)
+        }
+
+        assertEquals("Intro\nTitle", headingBuffer.text.toString())
+        assertTrue(headingState.spans.any { it.style is MarkupStyle.H1 })
+    }
 }

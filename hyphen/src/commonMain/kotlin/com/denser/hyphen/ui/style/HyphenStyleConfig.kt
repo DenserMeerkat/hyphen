@@ -6,6 +6,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -151,14 +152,34 @@ data class ListStyles(
     val checkboxUnchecked: SpanStyle? = null,
 )
 
+/** Built-in stroke patterns for horizontal rules configured via [DividerStyle]. */
+enum class DividerLineStyle {
+    Solid,
+    Dashed,
+    Dotted,
+}
+
 /**
  * Visual configuration for horizontal rules (`---`, `***`, `___`).
+ *
+ * In multiline mode the raw marker text is transparent at rest and revealed in place of the rule
+ * when the cursor or selection touches that line.
+ *
+ * @property color Stroke color of the drawn horizontal rule.
+ * @property thickness Stroke thickness of the drawn horizontal rule.
+ * @property revealedTextColor Text color of the raw marker when revealed.
+ * @property lineStyle Built-in stroke pattern ([DividerLineStyle.Solid], [DividerLineStyle.Dashed], or [DividerLineStyle.Dotted]).
+ * @property horizontalInset Margin applied to both left and right ends of the rule.
+ * @property pathEffect Optional custom [PathEffect] overriding [lineStyle].
  */
 @Immutable
 data class DividerStyle(
     val color: Color = Color.Gray,
     val thickness: Dp = 2.dp,
     val revealedTextColor: Color = Color.Gray,
+    val lineStyle: DividerLineStyle = DividerLineStyle.Solid,
+    val horizontalInset: Dp = 0.dp,
+    val pathEffect: PathEffect? = null,
 )
 
 /**

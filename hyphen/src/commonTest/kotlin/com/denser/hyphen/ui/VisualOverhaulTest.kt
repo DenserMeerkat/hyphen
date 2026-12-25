@@ -1,6 +1,8 @@
 package com.denser.hyphen.ui
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import com.denser.hyphen.ui.style.DividerLineStyle
 import com.denser.hyphen.ui.style.HyphenStyleConfig
 import com.denser.hyphen.ui.style.PillStyle
 import kotlin.test.Test
@@ -28,12 +30,18 @@ class VisualOverhaulTest {
             code = code.copy(inlinePill = PillStyle(backgroundColor = Color.Red))
             mentions = mentions.copy(defaultPill = PillStyle(backgroundColor = Color.Blue))
             indentSpaces = 4
-            divider = divider.copy(color = Color.Green)
+            divider = divider.copy(
+                color = Color.Green,
+                lineStyle = DividerLineStyle.Dashed,
+                horizontalInset = 12.dp,
+            )
         }
 
         assertEquals(Color.Red, custom.code.inlinePill?.backgroundColor)
         assertEquals(Color.Blue, custom.mentions.defaultPill?.backgroundColor)
         assertEquals(4, custom.indentSpaces)
         assertEquals(Color.Green, custom.divider.color)
+        assertEquals(DividerLineStyle.Dashed, custom.divider.lineStyle)
+        assertEquals(12.dp, custom.divider.horizontalInset)
     }
 }

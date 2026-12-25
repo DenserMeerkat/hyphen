@@ -234,10 +234,9 @@ internal fun processMarkdownInput(
             val originalRange = buffer.changes.getOriginalRange(i)
             if (originalRange.collapsed) {
                 val insertedText = buffer.asCharSequence().substring(range.min, range.max)
-                val nlIdx = insertedText.indexOf('\n')
-                if (nlIdx != -1) {
+                if (insertedText == "\n") {
                     newlineInserted = true
-                    newlineIndex = range.min + nlIdx
+                    newlineIndex = range.min
                     break
                 }
             }

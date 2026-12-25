@@ -12,8 +12,11 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.denser.hyphen.model.MarkupStyle
+import com.denser.hyphen.model.MarkupStyleRange
 import com.denser.hyphen.state.BlockStyleManager
 import com.denser.hyphen.state.HyphenTextState
+import com.denser.hyphen.ui.interaction.PassthroughKind
+import com.denser.hyphen.ui.interaction.classifyPassthrough
 import com.denser.hyphen.ui.style.HyphenStyleConfig
 import com.denser.hyphen.ui.style.PillStyle
 
@@ -48,9 +51,14 @@ internal class HyphenOutputTransformation(
         val currentTextSeq = asCharSequence()
         val textLen = currentTextSeq.length
 
+        val selection = if (needsSelectionForReveal(spans, singleLine)) state.selection else null
+        val selMin = selection?.let { minOf(it.start, it.end) } ?: -1
+        val selMax = selection?.let { maxOf(it.start, it.end) } ?: -1
+
         val codeCardPainters = mutableListOf<HyphenSpanPainter>()
         val quoteIntervals = mutableListOf<Pair<Int, Int>>()
         val pillPainters = mutableListOf<HyphenSpanPainter>()
+        val dividerPainters = mutableListOf<HyphenSpanPainter>()
 
         fun applyWithPill(style: SpanStyle, pill: PillStyle?, start: Int, end: Int) {
             addStyle(if (pill != null) style.withoutBackground() else style, start, end)
@@ -127,17 +135,28 @@ internal class HyphenOutputTransformation(
                 is MarkupStyle.H5 -> addStyle(cfg.headings.h5, visualStart, visualEnd)
                 is MarkupStyle.H6 -> addStyle(cfg.headings.h6, visualStart, visualEnd)
 
-                is MarkupStyle.Passthrough -> {
-                    addStyle(cfg.code.blockStyle, visualStart, visualEnd)
-                    if (!singleLine && cfg.code.blockBackground != Color.Transparent) {
-                        codeCardPainters += RoundedCornerSpanPainter(
-                            range = TextRange(visualStart, visualEnd),
-                            backgroundColor = cfg.code.blockBackground,
-                            cornerRadius = cfg.code.blockCornerRadius,
-                            horizontalPadding = 6.sp,
-                            verticalPadding = 2.sp,
-                            fullParagraph = true,
-                        )
+                is MarkupStyle.Passthrough -> when (classifyPassthrough(style.rawMarkdown)) {
+                    PassthroughKind.HorizontalRule -> if (singleLine) {
+                        addStyle(cfg.code.blockStyle, visualStart, visualEnd)
+                    } else {
+                        val revealed = selMax >= span.start && selMin <= span.end
+                        addStyle(SpanStyle(color = if (revealed) cfg.divider.revealedTextColor else Color.Transparent), visualStart, visualEnd)
+                        if (!revealed) {
+                            dividerPainters += ThematicBreakSpanPainter(TextRange(visualStart, visualEnd), cfg.divider)
+                        }
+                    }
+                    else -> {
+                        addStyle(cfg.code.blockStyle, visualStart, visualEnd)
+                        if (!singleLine && cfg.code.blockBackground != Color.Transparent) {
+                            codeCardPainters += RoundedCornerSpanPainter(
+                                range = TextRange(visualStart, visualEnd),
+                                backgroundColor = cfg.code.blockBackground,
+                                cornerRadius = cfg.code.blockCornerRadius,
+                                horizontalPadding = 6.sp,
+                                verticalPadding = 2.sp,
+                                fullParagraph = true,
+                            )
+                        }
                     }
                 }
             }
@@ -145,11 +164,12 @@ internal class HyphenOutputTransformation(
 
         val quotePainters = buildMergedQuotePainters(quoteIntervals, cfg)
         painterHolder.painters = ArrayList<HyphenSpanPainter>(
-            codeCardPainters.size + quotePainters.size + pillPainters.size
+            codeCardPainters.size + quotePainters.size + pillPainters.size + dividerPainters.size
         ).apply {
             addAll(codeCardPainters)
             addAll(quotePainters)
             addAll(pillPainters)
+            addAll(dividerPainters)
         }
     }
 
@@ -166,6 +186,14 @@ internal class HyphenOutputTransformation(
                 replace(safeStart, safeEnd, edit.replacement)
             }
         }
+    }
+
+    private fun needsSelectionForReveal(
+        spans: List<MarkupStyleRange>,
+        singleLine: Boolean,
+    ): Boolean = !singleLine && spans.any { span ->
+        span.style is MarkupStyle.Passthrough &&
+            classifyPassthrough(span.style.rawMarkdown) == PassthroughKind.HorizontalRule
     }
 
     private fun buildMergedQuotePainters(

@@ -10,6 +10,8 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -21,6 +23,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.denser.hyphen.ui.style.DividerLineStyle
+import com.denser.hyphen.ui.style.DividerStyle
 
 /** Extra draw padding outside the inner text layout box, used to expand `clipRect` safely. */
 internal class DrawSlop(
@@ -164,6 +168,42 @@ internal class BlockQuoteSpanPainter(
 
     override fun DrawScope.drawSlop(contentPaddingPx: Float): DrawSlop =
         DrawSlop(left = contentPaddingPx, top = 0f, right = contentPaddingPx, bottom = 0f)
+}
+
+internal class ThematicBreakSpanPainter(
+    override val range: TextRange,
+    private val style: DividerStyle,
+) : HyphenSpanPainter {
+
+    override fun DrawScope.draw(layoutResult: TextLayoutResult, sharedPath: Path, contentPaddingPx: Float) {
+        val textLen = layoutResult.layoutInput.text.length
+        if (textLen == 0) return
+        val start = range.start.coerceIn(0, textLen - 1)
+        val line = layoutResult.getLineForOffset(start)
+        val centerY = (layoutResult.getLineTop(line) + layoutResult.getLineBottom(line)) / 2f
+        val strokeWidth = style.thickness.toPx()
+        if (strokeWidth <= 0f) return
+        val inset = style.horizontalInset.toPx().coerceAtLeast(0f)
+        val capRadius = strokeWidth / 2f
+        val startX = inset + capRadius
+        val endX = layoutResult.size.width.toFloat() - inset - capRadius
+        if (endX <= startX) return
+
+        val effect = style.pathEffect ?: when (style.lineStyle) {
+            DividerLineStyle.Solid -> null
+            DividerLineStyle.Dashed -> PathEffect.dashPathEffect(floatArrayOf(strokeWidth * 4f, strokeWidth * 3f))
+            DividerLineStyle.Dotted -> PathEffect.dashPathEffect(floatArrayOf(0.01f, strokeWidth * 3f))
+        }
+
+        drawLine(
+            color = style.color,
+            start = Offset(startX, centerY),
+            end = Offset(endX, centerY),
+            strokeWidth = strokeWidth,
+            cap = StrokeCap.Round,
+            pathEffect = effect,
+        )
+    }
 }
 
 /** Viewport-culled `drawBehind` pass for all [HyphenSpanPainter]s emitted by the output transformation. */
