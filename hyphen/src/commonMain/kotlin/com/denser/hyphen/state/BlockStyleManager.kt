@@ -3,6 +3,7 @@ package com.denser.hyphen.state
 import androidx.compose.foundation.text.input.TextFieldBuffer
 import androidx.compose.foundation.text.input.insert
 import androidx.compose.ui.text.TextRange
+import com.denser.hyphen.markdown.CodeFenceUtils
 import com.denser.hyphen.model.MarkupStyle
 import com.denser.hyphen.model.MarkupStyleRange
 import com.denser.hyphen.model.StyleSets
@@ -163,6 +164,24 @@ internal object BlockStyleManager {
         val unindentedLine = fullLineText.substring(indentLen)
 
         val styleCheckIndex = lineStart + indentLen
+
+        if (cursor >= lineEnd) {
+            val fenceInfo = CodeFenceUtils.parseOpening(fullLineText)
+            if (fenceInfo != null && fenceInfo.openingLineEnd == fullLineText.length) {
+                val overlapsExistingFence = state.spans.any { span ->
+                    val passthrough = span.style as? MarkupStyle.Passthrough ?: return@any false
+                    val isClosed = CodeFenceUtils.parseOpening(passthrough.rawMarkdown)?.closingLineStart != null
+                    (isClosed && styleCheckIndex in span.start until span.end) ||
+                        (lineStart > span.start && lineStart <= span.end)
+                }
+                if (!overlapsExistingFence) {
+                    val closingFence = "\n\n${fenceInfo.indent}${fenceInfo.marker}"
+                    buffer.insert(cursor, closingFence)
+                    buffer.selection = TextRange(cursor + 1)
+                    return true
+                }
+            }
+        }
 
         val prefixEndOffset = when {
             state.isStyleAt(styleCheckIndex, MarkupStyle.CheckboxUnchecked) ->

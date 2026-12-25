@@ -13,6 +13,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.text.TextRange
+import com.denser.hyphen.markdown.CodeFenceUtils
 import com.denser.hyphen.markdown.MarkdownProcessor
 import com.denser.hyphen.markdown.MarkdownSerializer
 import com.denser.hyphen.model.MarkupStyle
@@ -1079,6 +1080,49 @@ class HyphenTextState(
      */
     fun updateLink(span: MarkupStyleRange, newText: String, newUrl: String) {
         replaceSpanInternal(span, newText, MarkupStyle.Link(newUrl))
+    }
+
+    fun updateCodeFenceLanguage(span: MarkupStyleRange, newLanguage: String) {
+        val index = _spans.indexOf(span)
+        if (index == -1) return
+        val style = span.style as? MarkupStyle.Passthrough ?: return
+        val info = CodeFenceUtils.parseOpening(style.rawMarkdown) ?: return
+        val updatedRaw = CodeFenceUtils.replaceLanguage(style.rawMarkdown, newLanguage) ?: return
+        if (updatedRaw == style.rawMarkdown) return
+
+        val oldOpeningEndAbs = span.start + info.openingLineEnd
+        val newOpeningLine = updatedRaw.substring(0, updatedRaw.indexOf('\n').let { if (it == -1) updatedRaw.length else it })
+        val lengthDiff = updatedRaw.length - style.rawMarkdown.length
+
+        val prevSel = textFieldState.selection
+        val safeOldOpenEnd = oldOpeningEndAbs.coerceIn(span.start, textFieldState.text.length)
+        val newOpenEndAbs = span.start + newOpeningLine.length
+        fun mapOffset(offset: Int): Int = when {
+            offset < span.start -> offset
+            offset <= safeOldOpenEnd -> offset.coerceAtMost(newOpenEndAbs)
+            else -> offset + lengthDiff
+        }
+
+        saveSnapshot(force = true)
+
+        textFieldState.edit {
+            replace(span.start, oldOpeningEndAbs.coerceIn(span.start, length), newOpeningLine)
+            val newStart = mapOffset(prevSel.start).coerceIn(0, length)
+            val newEnd = mapOffset(prevSel.end).coerceIn(0, length)
+            this.selection = TextRange(newStart, newEnd)
+        }
+
+        val remaining = _spans.toMutableList().apply { removeAt(index) }
+        val shifted = SpanManager.shiftSpans(remaining, oldOpeningEndAbs, lengthDiff)
+        val updatedSpan = MarkupStyleRange(
+            style = MarkupStyle.Passthrough(updatedRaw),
+            start = span.start,
+            end = span.end + lengthDiff,
+        )
+        replaceSpans(SpanManager.consolidateSpans(shifted + updatedSpan))
+        if (activeSpanInteraction?.span == span) dismissSpanInteraction()
+        clearPendingOverrides()
+        selectionManager.clear()
     }
 
     private fun replaceSpanInternal(

@@ -4,13 +4,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import com.denser.hyphen.model.MarkupStyle
 import com.denser.hyphen.model.MarkupStyleRange
 import com.denser.hyphen.model.SpanInputDevice
 import com.denser.hyphen.model.SpanTrigger
 import com.denser.hyphen.state.HyphenTextState
+import com.denser.hyphen.ui.style.CodeChipStyle
 
 @Immutable
 data class SpanAnchor(
@@ -247,6 +250,60 @@ data class LinkInteractions(
             overlayContent != null || hoverContent != null || editDialogContent != null
 }
 
+/**
+ * Action and layout scope passed to code block chrome slots in [CodeBlockInteractions].
+ *
+ * Header/footer slots are constrained to the fence line's exact height and clipped via
+ * `clipToBounds()`; use [maxHeight] to size custom controls cleanly inside the line.
+ */
+class CodeBlockScope internal constructor(
+    val span: MarkupStyleRange,
+    val language: String,
+    val languages: List<String>,
+    val code: String,
+    val rawMarkdown: String,
+    val isClosed: Boolean,
+    val isOpeningLineRevealed: Boolean,
+    val isClosingLineRevealed: Boolean,
+    val isReadOnly: Boolean,
+    val enabled: Boolean,
+    val maxHeight: Dp,
+    val textColor: Color,
+    val chipStyle: CodeChipStyle,
+    val state: HyphenTextState,
+    private val onCopyText: (label: String, text: String) -> Unit,
+) {
+    val displayLanguage: String get() = language.ifBlank { "plain" }
+    val lineCount: Int get() = if (code.isEmpty()) 0 else code.count { it == '\n' } + 1
+
+    fun setLanguage(newLanguage: String) = state.updateCodeFenceLanguage(span, newLanguage)
+
+    fun copyCode(label: String = "Code") {
+        if (code.isNotEmpty()) onCopyText(label, code)
+    }
+
+    fun delete() = state.replaceSpanText(span, "", keepStyle = false)
+}
+
+/**
+ * Optional header and footer overlay slots for fenced code blocks.
+ *
+ * Slots are strictly constrained to the fence line height and clipped to prevent overlapping code
+ * lines or prose. When `blockBackground` is enabled, `headerEnd` and `footerEnd` align flush with
+ * the outer code-card corners (and receive the extra vertical card padding in `maxHeight`).
+ * Leaving a slot `null` falls back to the built-in defaults (which add `4.dp` inner corner margin)
+ * controlled by [com.denser.hyphen.ui.style.CodeStyles.showLanguagePicker] (`headerEnd`) and
+ * [com.denser.hyphen.ui.style.CodeStyles.showCopyButton] (`footerEnd`); passing an empty lambda
+ * suppresses the default without disabling fence marker hiding.
+ */
+@Immutable
+data class CodeBlockInteractions(
+    val headerStart: (@Composable (CodeBlockScope) -> Unit)? = null,
+    val headerEnd: (@Composable (CodeBlockScope) -> Unit)? = null,
+    val footerStart: (@Composable (CodeBlockScope) -> Unit)? = null,
+    val footerEnd: (@Composable (CodeBlockScope) -> Unit)? = null,
+)
+
 @Immutable
 data class HyphenInteractions(
     val links: LinkInteractions = LinkInteractions(),
@@ -254,6 +311,7 @@ data class HyphenInteractions(
     val inlineCode: SpanHandler<HyphenInlineCodeScope> = SpanHandler(),
     val passthrough: SpanHandler<HyphenPassthroughScope> = SpanHandler(),
     val other: SpanHandler<HyphenGenericSpanScope> = SpanHandler(),
+    val codeBlock: CodeBlockInteractions = CodeBlockInteractions(),
     val onEvent: ((HyphenSpanScope<MarkupStyle>) -> Boolean)? = null,
     val hoverDelayMillis: Long = 350L,
 )
@@ -269,11 +327,12 @@ class HyphenInteractionsBuilder {
     var inlineCode: SpanHandler<HyphenInlineCodeScope> = SpanHandler()
     var passthrough: SpanHandler<HyphenPassthroughScope> = SpanHandler()
     var other: SpanHandler<HyphenGenericSpanScope> = SpanHandler()
+    var codeBlock: CodeBlockInteractions = CodeBlockInteractions()
     var onEvent: ((HyphenSpanScope<MarkupStyle>) -> Boolean)? = null
     var hoverDelayMillis: Long = 350L
 
     internal fun build() = HyphenInteractions(
-        links, mentions, inlineCode, passthrough, other, onEvent, hoverDelayMillis,
+        links, mentions, inlineCode, passthrough, other, codeBlock, onEvent, hoverDelayMillis,
     )
 }
 

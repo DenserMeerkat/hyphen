@@ -14,9 +14,12 @@ import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.platform.Clipboard
+import com.denser.hyphen.markdown.CodeFenceUtils
 import com.denser.hyphen.model.MarkupStyle
 import com.denser.hyphen.state.BlockStyleManager
 import com.denser.hyphen.state.HyphenTextState
+import com.denser.hyphen.ui.interaction.PassthroughKind
+import com.denser.hyphen.ui.interaction.classifyPassthrough
 import com.denser.hyphen.ui.style.HyphenStyleConfig
 
 internal fun handleHardwareKeyEvent(
@@ -182,7 +185,22 @@ internal fun processMarkdownInput(
     val cursorBefore = state.selection.start
     
     // Check if a single character was deleted (Backspace)
-    if (newText.length == previousText.length - 1 && cursorBefore > 0) {
+    if (state.selection.collapsed && newText.length == previousText.length - 1 && cursorBefore > 0) {
+        if (previousText[cursorBefore - 1] == '\n') {
+            val blockedCodeFenceNewline = state.spans.any { span ->
+                val passthrough = span.style as? MarkupStyle.Passthrough ?: return@any false
+                if (classifyPassthrough(passthrough.rawMarkdown) != PassthroughKind.CodeFence) return@any false
+                val info = CodeFenceUtils.parseOpening(passthrough.rawMarkdown) ?: return@any false
+                info.closingLineStart != null &&
+                    cursorBefore == span.start + info.openingLineEnd + 1 &&
+                    CodeFenceUtils.extractBody(passthrough.rawMarkdown, info).isNotEmpty()
+            }
+            if (blockedCodeFenceNewline) {
+                buffer.revertAllChanges()
+                return
+            }
+        }
+
         val lineStart = BlockStyleManager.lineStartAt(previousText, cursorBefore)
 
         if (lineStart > 0 && previousText[lineStart - 1] == '\n') {

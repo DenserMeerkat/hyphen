@@ -10,22 +10,29 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.em
-import androidx.compose.ui.unit.sp
+import com.denser.hyphen.markdown.CodeFenceInfo
+import com.denser.hyphen.markdown.CodeFenceUtils
 import com.denser.hyphen.model.MarkupStyle
 import com.denser.hyphen.model.MarkupStyleRange
 import com.denser.hyphen.state.BlockStyleManager
 import com.denser.hyphen.state.HyphenTextState
+import com.denser.hyphen.ui.code.CodeHighlight
+import com.denser.hyphen.ui.code.CodeHighlighter
 import com.denser.hyphen.ui.interaction.PassthroughKind
 import com.denser.hyphen.ui.interaction.classifyPassthrough
 import com.denser.hyphen.ui.style.HyphenStyleConfig
 import com.denser.hyphen.ui.style.PillStyle
 
 /**
- * Applies visual markdown edits, span styles, and background painters.
+ * Applies visual markdown edits, span styles, syntax highlighting, and background painters.
  *
  * Intentionally emits no `ParagraphStyle` slices: in Compose Multiplatform `1.10.1` (Skiko),
  * `lineHeight = 0.sp` triggers `HeightMode.DISABLE_ALL` (Google issue `241426911`), turning
  * boundary newlines into full blank lines and collapsing cursor height.
+ *
+ * Closed code fence markers and horizontal rules are hidden with `Color.Transparent` rather than
+ * removed in `VisualTransform`, keeping `OffsetMapping`, drag selection, and IME state invariant
+ * when lines reveal on cursor/selection entry.
  */
 @Stable
 internal class HyphenOutputTransformation(
@@ -38,10 +45,20 @@ internal class HyphenOutputTransformation(
     var styleConfig by mutableStateOf(initialStyleConfig)
     var isSingleLine by mutableStateOf(initialSingleLine)
 
+    private data class HighlightCacheKey(val language: String, val code: String)
+    private val highlightCache = LinkedHashMap<HighlightCacheKey, List<CodeHighlight>>()
+    private var lastHighlighter: CodeHighlighter? = null
+
     override fun TextFieldBuffer.transformOutput() {
         val cfg = styleConfig
         val singleLine = isSingleLine
         val spans = state.spans
+        val highlighter = cfg.code.highlighter
+        if (highlighter !== lastHighlighter) {
+            highlightCache.clear()
+            lastHighlighter = highlighter
+        }
+        val activeHighlightKeys = if (!singleLine && highlighter != null) HashSet<HighlightCacheKey>() else null
 
         val sourceText = state.textFieldState.text.toString()
         val visualEdits = VisualTransform.buildEdits(sourceText, spans)
@@ -51,7 +68,7 @@ internal class HyphenOutputTransformation(
         val currentTextSeq = asCharSequence()
         val textLen = currentTextSeq.length
 
-        val selection = if (needsSelectionForReveal(spans, singleLine)) state.selection else null
+        val selection = if (needsSelectionForReveal(spans, cfg, singleLine)) state.selection else null
         val selMin = selection?.let { minOf(it.start, it.end) } ?: -1
         val selMax = selection?.let { maxOf(it.start, it.end) } ?: -1
 
@@ -70,6 +87,41 @@ internal class HyphenOutputTransformation(
                     horizontalPadding = pill.horizontalPadding,
                     verticalPadding = pill.verticalPadding,
                     fullParagraph = false,
+                )
+            }
+        }
+
+        fun styleCodeFence(span: MarkupStyleRange, rawMarkdown: String, visualStart: Int, visualEnd: Int) {
+            addStyle(cfg.code.blockStyle, visualStart, visualEnd)
+            val info = CodeFenceUtils.parseOpening(rawMarkdown)
+            if (info != null) {
+                val hide = CodeFenceUtils.shouldHideFence(info, cfg.code.showLanguagePicker, singleLine)
+                val openColor = if (hide && !CodeFenceUtils.isOpeningLineTouched(span.start, info, selMin, selMax)) {
+                    Color.Transparent
+                } else cfg.code.fenceMarkerColor
+                val openEnd = (visualStart + info.openingLineEnd).coerceIn(visualStart, visualEnd)
+                if (visualStart < openEnd) addStyle(SpanStyle(color = openColor), visualStart, openEnd)
+
+                info.closingLineStart?.let { closeRel ->
+                    val closeColor = if (hide && !CodeFenceUtils.isClosingLineTouched(span.start, span.end, info, selMin, selMax)) {
+                        Color.Transparent
+                    } else cfg.code.fenceMarkerColor
+                    val closeStart = (visualStart + closeRel).coerceIn(visualStart, visualEnd)
+                    if (closeStart < visualEnd) addStyle(SpanStyle(color = closeColor), closeStart, visualEnd)
+                }
+
+                if (!singleLine && highlighter != null && !CodeFenceUtils.isPlainTextLanguage(info.language)) {
+                    applySyntaxHighlights(span.start, rawMarkdown, info, textLen, visualIndex, highlighter, activeHighlightKeys)
+                }
+            }
+            if (!singleLine && cfg.code.blockBackground != Color.Transparent) {
+                codeCardPainters += RoundedCornerSpanPainter(
+                    range = TextRange(visualStart, visualEnd),
+                    backgroundColor = cfg.code.blockBackground,
+                    cornerRadius = cfg.code.blockCornerRadius,
+                    horizontalPadding = CodeCardHorizontalPadding,
+                    verticalPadding = CodeCardVerticalPadding,
+                    fullParagraph = true,
                 )
             }
         }
@@ -136,6 +188,7 @@ internal class HyphenOutputTransformation(
                 is MarkupStyle.H6 -> addStyle(cfg.headings.h6, visualStart, visualEnd)
 
                 is MarkupStyle.Passthrough -> when (classifyPassthrough(style.rawMarkdown)) {
+                    PassthroughKind.CodeFence -> styleCodeFence(span, style.rawMarkdown, visualStart, visualEnd)
                     PassthroughKind.HorizontalRule -> if (singleLine) {
                         addStyle(cfg.code.blockStyle, visualStart, visualEnd)
                     } else {
@@ -145,21 +198,13 @@ internal class HyphenOutputTransformation(
                             dividerPainters += ThematicBreakSpanPainter(TextRange(visualStart, visualEnd), cfg.divider)
                         }
                     }
-                    else -> {
-                        addStyle(cfg.code.blockStyle, visualStart, visualEnd)
-                        if (!singleLine && cfg.code.blockBackground != Color.Transparent) {
-                            codeCardPainters += RoundedCornerSpanPainter(
-                                range = TextRange(visualStart, visualEnd),
-                                backgroundColor = cfg.code.blockBackground,
-                                cornerRadius = cfg.code.blockCornerRadius,
-                                horizontalPadding = 6.sp,
-                                verticalPadding = 2.sp,
-                                fullParagraph = true,
-                            )
-                        }
-                    }
+                    else -> addStyle(cfg.code.blockStyle, visualStart, visualEnd)
                 }
             }
+        }
+
+        if (activeHighlightKeys != null && highlightCache.size > activeHighlightKeys.size) {
+            highlightCache.keys.retainAll(activeHighlightKeys)
         }
 
         val quotePainters = buildMergedQuotePainters(quoteIntervals, cfg)
@@ -188,12 +233,46 @@ internal class HyphenOutputTransformation(
         }
     }
 
+    private fun TextFieldBuffer.applySyntaxHighlights(
+        spanStart: Int,
+        rawMarkdown: String,
+        info: CodeFenceInfo,
+        textLen: Int,
+        visualIndex: VisualTransform.VisualOffsetIndex,
+        highlighter: CodeHighlighter,
+        activeHighlightKeys: MutableSet<HighlightCacheKey>?,
+    ) {
+        val bodyRange = CodeFenceUtils.extractBodyRange(rawMarkdown, info)
+        if (bodyRange.isEmpty()) return
+        val body = rawMarkdown.substring(bodyRange.first, bodyRange.last + 1)
+        val key = HighlightCacheKey(info.language, body)
+        activeHighlightKeys?.add(key)
+        val highlights = highlightCache.getOrPut(key) { highlighter.highlight(body, info.language) }
+        if (highlights.isEmpty()) return
+        val bodyVisualStart = visualIndex.toVisual(spanStart + bodyRange.first).coerceIn(0, textLen)
+        val bodyLen = body.length
+        for (h in highlights) {
+            val s = h.start.coerceIn(0, bodyLen)
+            val e = h.end.coerceIn(s, bodyLen)
+            if (s < e) {
+                val vs = (bodyVisualStart + s).coerceIn(0, textLen)
+                val ve = (bodyVisualStart + e).coerceIn(vs, textLen)
+                if (vs < ve) addStyle(h.style, vs, ve)
+            }
+        }
+    }
+
     private fun needsSelectionForReveal(
         spans: List<MarkupStyleRange>,
+        cfg: HyphenStyleConfig,
         singleLine: Boolean,
     ): Boolean = !singleLine && spans.any { span ->
         span.style is MarkupStyle.Passthrough &&
-            classifyPassthrough(span.style.rawMarkdown) == PassthroughKind.HorizontalRule
+            when (classifyPassthrough(span.style.rawMarkdown)) {
+                PassthroughKind.HorizontalRule -> true
+                PassthroughKind.CodeFence -> cfg.code.showLanguagePicker
+                else -> false
+            }
     }
 
     private fun buildMergedQuotePainters(

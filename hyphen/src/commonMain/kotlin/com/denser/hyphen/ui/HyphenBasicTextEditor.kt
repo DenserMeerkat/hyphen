@@ -198,6 +198,7 @@ fun HyphenBasicTextEditor(
                     readOnly = readOnly,
                     isPrimaryModifierPressed = isPrimaryModifierPressed,
                     interactions = interactions,
+                    codeStyle = styleConfig.code,
                     triggerPopup = triggerPopup,
                     showDefaultSuggestionsPopup = showDefaultSuggestionsPopup,
                     textStyle = effectiveTextStyle,

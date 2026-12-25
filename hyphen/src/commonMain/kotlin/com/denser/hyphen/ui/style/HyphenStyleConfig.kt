@@ -7,6 +7,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -17,6 +18,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import com.denser.hyphen.ui.code.CodeHighlighter
 
 @DslMarker
 annotation class HyphenStylesDsl
@@ -92,7 +94,26 @@ data class HeadingStyles(
 )
 
 /**
- * Visual configuration for inline code spans and fenced code blocks.
+ * Appearance tokens for code block header/footer chips ([com.denser.hyphen.ui.code.CodeLanguagePicker]
+ * and [com.denser.hyphen.ui.code.CodeCopyButton]).
+ *
+ * Leave color properties as [Color.Unspecified] to inherit from Material 3's
+ * `surfaceContainerHigh` and [CodeStyles.fenceMarkerColor].
+ */
+@Immutable
+data class CodeChipStyle(
+    val shape: Shape = RoundedCornerShape(4.dp),
+    val backgroundColor: Color = Color.Unspecified,
+    val borderColor: Color = Color.Unspecified,
+    val borderWidth: Dp = 0.5.dp,
+    val contentColor: Color = Color.Unspecified,
+    val fontSize: TextUnit = 11.sp,
+    val horizontalPadding: Dp = 6.dp,
+    val verticalPadding: Dp = 2.dp,
+)
+
+/**
+ * Visual and feature configuration for inline code spans and fenced code blocks.
  *
  * @property inlineStyle Applied to [com.denser.hyphen.model.MarkupStyle.InlineCode] spans.
  * @property inlinePill Optional rounded pill drawn behind inline code; overrides [inlineStyle]'s background.
@@ -100,6 +121,15 @@ data class HeadingStyles(
  * @property blockBackground Rounded card fill drawn behind fenced code blocks in multiline mode;
  *   set to [Color.Transparent] to disable the card background.
  * @property blockCornerRadius Corner radius of the fenced code card.
+ * @property fenceMarkerColor Color used for revealed opening/closing fence lines (```` ```lang ```` / ```` ``` ````)
+ *   and as the fallback content color for default header/footer chips.
+ * @property showLanguagePicker Shows the default end-edge language picker and enables hiding closed fence
+ *   markers at rest (revealing each line individually when the cursor or selection touches it).
+ * @property showCopyButton Shows the default footer `Copy` button on closed code fences with non-empty bodies.
+ * @property languages Languages offered in the default language picker dropdown.
+ * @property chipStyle Styling tokens applied to the default language picker and copy button chips.
+ * @property highlighter Optional pluggable [CodeHighlighter] applied strictly to fenced code block bodies
+ *   and cached per `(language, code)` inside the output transformation.
  */
 @Immutable
 data class CodeStyles(
@@ -108,6 +138,12 @@ data class CodeStyles(
     val blockStyle: SpanStyle = SpanStyle(fontFamily = FontFamily.Monospace),
     val blockBackground: Color = Color.Transparent,
     val blockCornerRadius: TextUnit = 8.sp,
+    val fenceMarkerColor: Color = Color.Gray,
+    val showLanguagePicker: Boolean = true,
+    val showCopyButton: Boolean = true,
+    val languages: List<String> = HyphenStyleConfig.DefaultCodeLanguages,
+    val chipStyle: CodeChipStyle = CodeChipStyle(),
+    val highlighter: CodeHighlighter? = null,
 )
 
 /**
@@ -316,6 +352,7 @@ data class HyphenStyleConfig(
                 code = CodeStyles(
                     inlinePill = PillStyle(backgroundColor = colors.codeBackground),
                     blockBackground = colors.codeBackground,
+                    fenceMarkerColor = colors.marker,
                 ),
                 blockquote = BlockquoteStyle(
                     textStyle = SpanStyle(color = colors.blockquoteText),

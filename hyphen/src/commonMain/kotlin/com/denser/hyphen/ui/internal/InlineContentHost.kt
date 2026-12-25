@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
@@ -20,9 +19,9 @@ import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.ResolvedTextDirection
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.denser.hyphen.model.MarkupStyle
 import com.denser.hyphen.model.MarkupStyleRange
@@ -43,6 +42,7 @@ import com.denser.hyphen.ui.interaction.HyphenSpanScope
 import com.denser.hyphen.ui.interaction.SpanAnchor
 import com.denser.hyphen.ui.interaction.createSpanScope
 import com.denser.hyphen.ui.link.LinkDropdown
+import com.denser.hyphen.ui.style.CodeStyles
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -57,6 +57,7 @@ internal fun InlineContentHost(
     readOnly: Boolean,
     isPrimaryModifierPressed: Boolean,
     interactions: HyphenInteractions,
+    codeStyle: CodeStyles,
     triggerPopup: @Composable (TriggerState) -> Unit,
     showDefaultSuggestionsPopup: Boolean,
     textStyle: TextStyle,
@@ -308,6 +309,12 @@ internal fun InlineContentHost(
         interactions = interactions,
     )
 
+    val fenceRevealByKey by remember(state, isSingleLine, codeStyle.showLanguagePicker) {
+        derivedStateOf {
+            computeFenceRevealMap(state, codeStyle.showLanguagePicker, isSingleLine)
+        }
+    }
+
     val pointerCallbacks = remember(state, candidateSpans, enabled, isSingleLine, scrollState) {
         SpanPointerCallbacks(
             enabled = enabled,
@@ -343,7 +350,6 @@ internal fun InlineContentHost(
         modifier = modifier
             .onGloballyPositioned { hostCoordinates = it }
             .onSizeChanged { viewportSize = it }
-            .clipToBounds()
             .pointerHoverIcon(
                 icon = if (showHandCursor) PointerIcon.Hand else PointerIcon.Text,
                 overrideDescendants = showHandCursor,
@@ -371,6 +377,27 @@ internal fun InlineContentHost(
                 Pair(span, measurable.measure(standardConstraints))
             }
         }
+
+        val visualIndex = if (layoutResult != null) {
+            VisualTransform.buildIndex(state.textFieldState.text, state.spans)
+        } else null
+
+        val codeChromeSlots = if (!isSingleLine && layoutResult != null && visualIndex != null) {
+            subcomposeCodeBlockChrome(
+                state = state,
+                layoutResult = layoutResult,
+                visualIndex = visualIndex,
+                codeStyle = codeStyle,
+                interactions = currentInteractions.codeBlock,
+                fenceRevealByKey = fenceRevealByKey,
+                scrollX = scrollX,
+                scrollY = scrollY,
+                enabled = enabled,
+                readOnly = readOnly,
+                isVisible = ::isVisible,
+                onCopyText = onCopyText,
+            )
+        } else emptyList()
 
         val triggerState = state.activeTrigger
         val triggerPopupContent = if (showDefaultSuggestionsPopup && triggerState != null && layoutResult != null) {
@@ -457,27 +484,40 @@ internal fun InlineContentHost(
         layout(contentPlaceable.width, contentPlaceable.height) {
             contentPlaceable.placeRelative(0, 0)
 
-            if (layoutResult != null) {
+            if (layoutResult != null && visualIndex != null) {
                 val textLen = layoutResult.layoutInput.text.length
-                val isRtl = layoutResult.layoutInput.layoutDirection == LayoutDirection.Rtl
 
                 checkboxPlaceables.forEach { (span, placeable) ->
                     if (textLen == 0) return@forEach
-                    val transformedIndex = HyphenOffsetMapper.toVisual(span.start, state)
-                        .coerceIn(0, textLen - 1)
+                    val transformedIndex = visualIndex.toVisual(span.start).coerceIn(0, textLen - 1)
                     val boundingBox = layoutResult.getBoundingBox(transformedIndex)
+                    val isRtlPara = layoutResult.getParagraphDirection(transformedIndex) == ResolvedTextDirection.Rtl
 
-                    val lineTop = boundingBox.top.roundToInt()
-                    val lineBottom = boundingBox.bottom.roundToInt()
-                    val lineHeight = lineBottom - lineTop
-                    val cbX = if (isRtl) (layoutResult.size.width - placeable.width).coerceAtLeast(0) else 0
-                    val y = lineTop + (lineHeight - placeable.height) / 2 - scrollY
+                    val line = layoutResult.getLineForOffset(transformedIndex)
+                    val lineTop = layoutResult.getLineTop(line)
+                    val lineBottom = layoutResult.getLineBottom(line)
+                    val baseline = layoutResult.getLineBaseline(line)
+                    val fontSizePx = if (textStyle.fontSize.isSp) textStyle.fontSize.toPx() else null
+                    val centerY = if (fontSizePx != null) {
+                        (baseline - fontSizePx * 0.35f).coerceIn(lineTop, lineBottom)
+                    } else {
+                        (lineTop + lineBottom) / 2f
+                    }
+                    val cbX = if (isRtlPara) {
+                        (boundingBox.right - placeable.width).roundToInt().coerceAtLeast(0)
+                    } else {
+                        boundingBox.left.roundToInt().coerceAtLeast(0)
+                    }
+                    val y = (centerY - placeable.height / 2f).roundToInt() - scrollY
                     placeable.place(cbX - scrollX, y)
                 }
 
+                for (slot in codeChromeSlots) {
+                    slot.placeable.place(slot.x, slot.y)
+                }
+
                 if (triggerState != null && triggerPopupContent != null && textLen > 0) {
-                    val transformedIndex = HyphenOffsetMapper.toVisual(triggerState.startIndex, state)
-                        .coerceIn(0, textLen - 1)
+                    val transformedIndex = visualIndex.toVisual(triggerState.startIndex).coerceIn(0, textLen - 1)
                     val boundingBox = layoutResult.getBoundingBox(transformedIndex)
 
                     val x = boundingBox.left.roundToInt() - scrollX
