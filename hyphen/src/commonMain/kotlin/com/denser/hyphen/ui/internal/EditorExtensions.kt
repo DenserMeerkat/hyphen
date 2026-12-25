@@ -195,9 +195,8 @@ internal fun applyMarkdownStyles(
     with(buffer) {
         val sourceText = state.textFieldState.text.toString()
         val visualEdits = VisualTransform.buildEdits(sourceText, state.spans)
-        val visualOffsetCache = HashMap<Int, Int>(state.spans.size * 2 + 4)
-        fun cachedToVisual(offset: Int): Int =
-            visualOffsetCache.getOrPut(offset) { VisualTransform.toVisual(offset, visualEdits) }
+        val visualIndex = VisualTransform.VisualOffsetIndex(visualEdits)
+        fun cachedToVisual(offset: Int): Int = visualIndex.toVisual(offset)
 
         val hasHeadingAnchor = visualEdits.any { it.isHeadingAnchor }
         if (hasHeadingAnchor) {
@@ -391,9 +390,8 @@ internal fun Modifier.drawBlockquotes(
     val textLen = layout.layoutInput.text.length
     val scrollY = if (isSingleLine) 0 else scrollState.value
 
-    val bqVisualCache = HashMap<Int, Int>()
-    fun cachedBqToVisual(offset: Int): Int =
-        bqVisualCache.getOrPut(offset) { HyphenOffsetMapper.toVisual(offset, state) }
+    val visualIndex = VisualTransform.buildIndex(state.textFieldState.text, state.spans)
+    fun cachedBqToVisual(offset: Int): Int = visualIndex.toVisual(offset)
 
     val intervals = state.spans
         .filter { it.style is MarkupStyle.Blockquote }

@@ -30,18 +30,26 @@ internal object SmartParseRange {
 
         val trimmedNew = editedLine.trimStart()
         val trimmedPrev = prevLine.trimStart()
-        val touchesFenceOrTableOrHtml = trimmedNew.startsWith("```") ||
+        val touchesFenceOrTable = trimmedNew.startsWith("```") ||
             trimmedNew.startsWith("~~~") ||
             trimmedPrev.startsWith("```") ||
             trimmedPrev.startsWith("~~~") ||
             trimmedNew.startsWith("|") ||
-            trimmedPrev.startsWith("|") ||
-            editedLine.contains('<') ||
-            editedLine.contains('>') ||
-            prevLine.contains('<') ||
-            prevLine.contains('>')
+            trimmedPrev.startsWith("|")
 
-        if (touchesFenceOrTableOrHtml) return null
+        val touchesHtmlBlock = startsLikeHtmlTagOrAutolink(trimmedNew) ||
+            startsLikeHtmlTagOrAutolink(trimmedPrev)
+
+        val newIsQuote = trimmedNew.startsWith(">")
+        val prevIsQuote = trimmedPrev.startsWith(">")
+        val quoteChanged = newIsQuote != prevIsQuote
+        val quoteMayNestStructure = newIsQuote && !isNewlineInsertion && !deletedNewlines &&
+            trimmedNew.removePrefix(">").trimStart().let {
+                it.startsWith(">") || it.startsWith("```") || it.startsWith("~~~") ||
+                    it.startsWith("|") || startsLikeHtmlTagOrAutolink(it)
+            }
+
+        if (touchesFenceOrTable || touchesHtmlBlock || quoteChanged || quoteMayNestStructure) return null
 
         val overlapsPassthrough = safeSpans.any { span ->
             span.style is MarkupStyle.Passthrough &&
@@ -51,6 +59,7 @@ internal object SmartParseRange {
         if (overlapsPassthrough) return null
 
         if (isNewlineInsertion || deletedNewlines) {
+            if (newIsQuote || prevIsQuote) return null
             var blockStart = lineStart
             while (blockStart > 0) {
                 val prevNl = newText.lastIndexOf('\n', (blockStart - 2).coerceAtLeast(0))
@@ -77,6 +86,49 @@ internal object SmartParseRange {
         }
 
         return lineStart until safeLineEnd
+    }
+
+    fun isEditStrictlyInsideCodeFenceBody(
+        span: MarkupStyleRange,
+        previousText: String,
+        newText: String,
+        changeOrigin: Int,
+        rawLengthDifference: Int,
+        isNewlineInsertion: Boolean,
+        deletedNewlines: Boolean,
+    ): Boolean {
+        val style = span.style as? MarkupStyle.Passthrough ?: return false
+        if (isNewlineInsertion || deletedNewlines) return false
+        val raw = style.rawMarkdown
+        if (!raw.startsWith("```") && !raw.startsWith("~~~")) return false
+        if (raw.length != span.end - span.start) return false
+
+        val firstNl = raw.indexOf('\n')
+        val lastNl = raw.lastIndexOf('\n')
+        if (firstNl == -1 || lastNl <= firstNl) return false
+
+        val bodyStartAbs = span.start + firstNl + 1
+        val bodyEndAbs = span.start + lastNl
+        val editEndPrev = if (rawLengthDifference < 0) changeOrigin - rawLengthDifference else changeOrigin
+        if (changeOrigin < bodyStartAbs || editEndPrev > bodyEndAbs) return false
+
+        val editEndNew = (if (rawLengthDifference > 0) changeOrigin + rawLengthDifference else changeOrigin)
+            .coerceAtMost(newText.length)
+        val newLineStart = BlockStyleManager.lineStartAt(newText, changeOrigin)
+        val newLineEnd = BlockStyleManager.lineEndAt(newText, editEndNew)
+        val editedLine = newText.substring(newLineStart, maxOf(newLineStart, newLineEnd)).trimStart()
+        val prevLineStart = BlockStyleManager.lineStartAt(previousText, changeOrigin)
+        val prevLineEnd = BlockStyleManager.lineEndAt(previousText, editEndPrev.coerceAtMost(previousText.length))
+        val prevLine = if (prevLineStart <= prevLineEnd) previousText.substring(prevLineStart, prevLineEnd).trimStart() else ""
+
+        return !editedLine.startsWith("```") && !editedLine.startsWith("~~~") &&
+            !prevLine.startsWith("```") && !prevLine.startsWith("~~~")
+    }
+
+    private fun startsLikeHtmlTagOrAutolink(trimmed: String): Boolean {
+        if (trimmed.length < 2 || trimmed[0] != '<') return false
+        val next = trimmed[1]
+        return next.isLetter() || next == '/' || next == '!' || next == '?'
     }
 
     fun suppressInlineStylesInRanges(

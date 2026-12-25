@@ -2,6 +2,7 @@ package com.denser.hyphen.markdown
 
 import com.denser.hyphen.model.MarkupStyle
 import com.denser.hyphen.model.TriggerConfig
+import com.denser.hyphen.ui.internal.VisualTransform
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -411,5 +412,48 @@ class MarkdownProcessorTest {
         val bold = res.newSpans.single()
         assertEquals(3, bold.start)
         assertEquals(7, bold.end)
+    }
+
+    @Test
+    fun `DeletionMapper matches linear mapping across boundaries`() {
+        val deletions = listOf(0..1, 5..7, 12..12, 20..24)
+        val mapper = MarkdownProcessor.DeletionMapper(deletions)
+        val cleanLen = 30
+        fun linearMap(rawOffset: Int): Int {
+            var removed = 0
+            for (del in deletions) {
+                val start = del.first
+                val endExcl = del.last + 1
+                if (rawOffset <= start) break
+                if (rawOffset < endExcl) return (start - removed).coerceIn(0, cleanLen)
+                removed += endExcl - start
+            }
+            return (rawOffset - removed).coerceIn(0, cleanLen)
+        }
+        for (offset in 0..40) {
+            assertEquals(linearMap(offset), mapper.map(offset, cleanLen), "Mismatch at offset $offset")
+        }
+    }
+
+    @Test
+    fun `VisualOffsetIndex matches linear toVisual at every offset`() {
+        val text = "# Heading\n> Quote\n- [ ] Task\n- [x] Done\n@alice"
+        val res = MarkdownProcessor.process(text, 0, listOf(TriggerConfig("@", "user")))!!
+        val edits = VisualTransform.buildEdits(res.cleanText, res.newSpans)
+        val index = VisualTransform.VisualOffsetIndex(edits)
+        for (offset in 0..res.cleanText.length) {
+            assertEquals(
+                VisualTransform.toVisual(offset, edits),
+                index.toVisual(offset),
+                "Mismatch at offset $offset",
+            )
+        }
+    }
+
+    @Test
+    fun `normalizeMarkdownInput returns same instance when clean and normalizes nbsp and bullets`() {
+        val clean = "hello world\n- item"
+        assertEquals(true, normalizeMarkdownInput(clean) === clean)
+        assertEquals("- item\nhello world ", normalizeMarkdownInput("• item\nhello world\u00A0"))
     }
 }

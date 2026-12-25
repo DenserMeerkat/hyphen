@@ -24,19 +24,52 @@ internal object MarkdownProcessor {
         parseRange: IntRange? = null,
     ): ProcessResult? = JetBrainsMarkdownEngine.process(rawText, cursorPosition, triggerConfigs, parseRange)
 
+    internal class DeletionMapper(deletions: List<IntRange>) {
+        private val size = deletions.size
+        private val starts = IntArray(size)
+        private val endsExcl = IntArray(size)
+        private val prefixRemoved = IntArray(size)
+
+        init {
+            var removed = 0
+            for (i in 0 until size) {
+                val del = deletions[i]
+                starts[i] = del.first
+                endsExcl[i] = del.last + 1
+                prefixRemoved[i] = removed
+                removed += endsExcl[i] - starts[i]
+            }
+        }
+
+        fun map(rawOffset: Int, cleanLength: Int): Int {
+            if (size == 0) return rawOffset.coerceIn(0, cleanLength)
+            var lo = 0
+            var hi = size - 1
+            var lastIdx = -1
+            while (lo <= hi) {
+                val mid = (lo + hi) ushr 1
+                if (starts[mid] < rawOffset) {
+                    lastIdx = mid
+                    lo = mid + 1
+                } else {
+                    hi = mid - 1
+                }
+            }
+            if (lastIdx == -1) return rawOffset.coerceIn(0, cleanLength)
+            val start = starts[lastIdx]
+            val endExcl = endsExcl[lastIdx]
+            val removedBefore = prefixRemoved[lastIdx]
+            return if (rawOffset < endExcl) {
+                (start - removedBefore).coerceIn(0, cleanLength)
+            } else {
+                (rawOffset - (removedBefore + (endExcl - start))).coerceIn(0, cleanLength)
+            }
+        }
+    }
+
     internal fun mapRawToClean(
         rawOffset: Int,
         deletions: List<IntRange>,
         cleanLength: Int,
-    ): Int {
-        var removed = 0
-        for (del in deletions) {
-            val start = del.first
-            val endExcl = del.last + 1
-            if (rawOffset <= start) break
-            if (rawOffset < endExcl) return (start - removed).coerceIn(0, cleanLength)
-            removed += endExcl - start
-        }
-        return (rawOffset - removed).coerceIn(0, cleanLength)
-    }
+    ): Int = DeletionMapper(deletions).map(rawOffset, cleanLength)
 }

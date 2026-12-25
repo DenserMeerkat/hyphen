@@ -107,61 +107,51 @@ internal class HyphenGfmFlavour : GFMFlavourDescriptor(
     }
 }
 
-internal class HyphenNormalizedCharSequence private constructor(
-    private val source: String,
-    private val bulletIndices: Set<Int>,
-) : CharSequence {
-
-    override val length: Int get() = source.length
-
-    override fun get(index: Int): Char {
-        val ch = source[index]
-        return when {
-            ch == '\u00A0' -> ' '
-            index in bulletIndices -> '-'
-            else -> ch
+internal fun normalizeMarkdownInput(source: String): String {
+    var needsNormalization = false
+    var i = 0
+    while (i < source.length) {
+        var j = i
+        while (j < source.length && (source[j] == ' ' || source[j] == '\t')) {
+            j++
         }
-    }
-
-    override fun subSequence(startIndex: Int, endIndex: Int): CharSequence {
-        if (startIndex == endIndex) return ""
-        val sb = StringBuilder(endIndex - startIndex)
-        for (i in startIndex until endIndex) {
-            sb.append(get(i))
+        if (j + 1 < source.length &&
+            source[j] == '•' &&
+            (source[j + 1] == ' ' || source[j + 1] == '\u00A0')
+        ) {
+            needsNormalization = true
+            break
         }
-        return sb.toString()
-    }
-
-    companion object {
-        fun wrap(source: String): CharSequence {
-            var hasNbsp = false
-            var bulletIndices: MutableSet<Int>? = null
-
-            var i = 0
-            while (i < source.length) {
-                var j = i
-                while (j < source.length && (source[j] == ' ' || source[j] == '\t')) {
-                    j++
-                }
-                if (j + 1 < source.length &&
-                    source[j] == '•' &&
-                    (source[j + 1] == ' ' || source[j + 1] == '\u00A0')
-                ) {
-                    if (bulletIndices == null) bulletIndices = HashSet()
-                    bulletIndices.add(j)
-                }
-                while (i < source.length && source[i] != '\n') {
-                    if (source[i] == '\u00A0') hasNbsp = true
-                    i++
-                }
-                i++
+        while (i < source.length && source[i] != '\n') {
+            if (source[i] == '\u00A0') {
+                needsNormalization = true
+                break
             }
-
-            return if (!hasNbsp && bulletIndices == null) {
-                source
-            } else {
-                HyphenNormalizedCharSequence(source, bulletIndices ?: emptySet())
-            }
+            i++
         }
+        if (needsNormalization) break
+        i++
     }
+    if (!needsNormalization) return source
+
+    val chars = source.toCharArray()
+    i = 0
+    while (i < chars.size) {
+        var j = i
+        while (j < chars.size && (chars[j] == ' ' || chars[j] == '\t')) {
+            j++
+        }
+        if (j + 1 < chars.size &&
+            chars[j] == '•' &&
+            (chars[j + 1] == ' ' || chars[j + 1] == '\u00A0')
+        ) {
+            chars[j] = '-'
+        }
+        while (i < chars.size && chars[i] != '\n') {
+            if (chars[i] == '\u00A0') chars[i] = ' '
+            i++
+        }
+        i++
+    }
+    return chars.concatToString()
 }

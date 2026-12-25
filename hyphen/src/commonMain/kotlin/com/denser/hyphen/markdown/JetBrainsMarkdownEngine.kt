@@ -75,7 +75,7 @@ internal object JetBrainsMarkdownEngine {
             )
         }
 
-        val normalizedInput = HyphenNormalizedCharSequence.wrap(rawText)
+        val normalizedInput = normalizeMarkdownInput(rawText)
         val root = parser.buildMarkdownTreeFromString(normalizedInput)
 
         val mentionSchemes = triggerConfigs.map { it.scheme }.toHashSet()
@@ -115,12 +115,13 @@ internal object JetBrainsMarkdownEngine {
         }
 
         val cleanText = applyDeletions(rawText, mergedDeletions)
+        val deletionMapper = MarkdownProcessor.DeletionMapper(mergedDeletions)
         val cleanSpans = rawSpans.mapNotNull { span ->
-            val cleanStart = MarkdownProcessor.mapRawToClean(span.start, mergedDeletions, cleanText.length)
-            val cleanEnd = MarkdownProcessor.mapRawToClean(span.end, mergedDeletions, cleanText.length)
+            val cleanStart = deletionMapper.map(span.start, cleanText.length)
+            val cleanEnd = deletionMapper.map(span.end, cleanText.length)
             if (cleanStart < cleanEnd) span.copy(start = cleanStart, end = cleanEnd) else null
         }
-        val cleanCursor = MarkdownProcessor.mapRawToClean(cursorPosition, mergedDeletions, cleanText.length)
+        val cleanCursor = deletionMapper.map(cursorPosition, cleanText.length)
 
         return MarkdownProcessor.ProcessResult(
             cleanText = cleanText,

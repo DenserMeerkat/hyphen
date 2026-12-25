@@ -45,34 +45,93 @@ internal object VisualTransform {
         return edits
     }
 
+    internal class VisualOffsetIndex(edits: List<VisualEdit>) {
+        private val headingDelta: Int
+        private val nonHeading: Array<VisualEdit>
+        private val maxEnds: IntArray
+        private val prefixDeltas: IntArray
+
+        init {
+            var hDelta = 0
+            val list = ArrayList<VisualEdit>(edits.size)
+            for (edit in edits) {
+                if (edit.isHeadingAnchor) hDelta += 1 else list += edit
+            }
+            headingDelta = hDelta
+            nonHeading = list.toTypedArray()
+            val n = nonHeading.size
+            maxEnds = IntArray(n)
+            prefixDeltas = IntArray(n + 1)
+            var maxEnd = Int.MIN_VALUE
+            var delta = 0
+            for (i in 0 until n) {
+                val e = nonHeading[i]
+                if (e.end > maxEnd) maxEnd = e.end
+                maxEnds[i] = maxEnd
+                delta += editDelta(e, Int.MAX_VALUE)
+                prefixDeltas[i + 1] = delta
+            }
+        }
+
+        fun toVisual(originalOffset: Int): Int {
+            val n = nonHeading.size
+            if (n == 0) return originalOffset + headingDelta
+
+            var lo = 0
+            var hi = n - 1
+            var completed = -1
+            while (lo <= hi) {
+                val mid = (lo + hi) ushr 1
+                if (maxEnds[mid] < originalOffset || (maxEnds[mid] == originalOffset && nonHeading[mid].start <= originalOffset)) {
+                    completed = mid
+                    lo = mid + 1
+                } else {
+                    hi = mid - 1
+                }
+            }
+
+            var visualOffset = originalOffset + headingDelta + prefixDeltas[completed + 1]
+            var i = completed + 1
+            while (i < n && nonHeading[i].start <= originalOffset) {
+                visualOffset += editDelta(nonHeading[i], originalOffset)
+                i++
+            }
+            return visualOffset
+        }
+    }
+
+    fun buildIndex(text: CharSequence, spans: List<MarkupStyleRange>): VisualOffsetIndex =
+        VisualOffsetIndex(buildEdits(text, spans))
+
     fun toVisual(originalOffset: Int, edits: List<VisualEdit>): Int {
         var visualOffset = originalOffset
         for (edit in edits) {
-            when {
-                edit.isHeadingAnchor -> visualOffset += 1
-                edit.start == edit.end -> {
-                    if (originalOffset >= edit.start) visualOffset += edit.replacement.length
-                }
-                edit.replacement == "  " && edit.end - edit.start == 6 -> {
-                    if (edit.start < originalOffset) {
-                        val chars = (originalOffset - edit.start).coerceAtMost(6)
-                        visualOffset -= when {
-                            chars >= 6 -> 4
-                            chars >= 3 -> chars - 1
-                            else -> chars
-                        }
-                    }
-                }
-                else -> {
-                    if (edit.start < originalOffset) {
-                        val prefixLen = edit.end - edit.start
-                        val chars = (originalOffset - edit.start).coerceAtMost(prefixLen)
-                        visualOffset -= (chars - edit.replacement.length).coerceAtLeast(0)
-                    }
-                }
-            }
+            visualOffset += if (edit.isHeadingAnchor) 1 else editDelta(edit, originalOffset)
         }
         return visualOffset
+    }
+
+    private fun editDelta(edit: VisualEdit, originalOffset: Int): Int = when {
+        edit.start == edit.end -> {
+            if (originalOffset >= edit.start) edit.replacement.length else 0
+        }
+        edit.replacement == "  " && edit.end - edit.start == 6 -> {
+            if (edit.start < originalOffset) {
+                val chars = (originalOffset - edit.start).coerceAtMost(6)
+                -when {
+                    chars >= 6 -> 4
+                    chars >= 3 -> chars - 1
+                    else -> chars
+                }
+            } else 0
+        }
+        else -> {
+            if (edit.start < originalOffset) {
+                val prefixLen = edit.end - edit.start
+                val chars = (originalOffset - edit.start).coerceAtMost(prefixLen)
+                -(chars - edit.replacement.length).coerceAtLeast(0)
+            } else 0
+        }
     }
 
     fun plainCopiedText(

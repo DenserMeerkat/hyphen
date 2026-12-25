@@ -47,19 +47,27 @@ object MarkdownSerializer {
     }
 
     fun serialize(text: String, spans: List<MarkupStyleRange>): String {
-        var currentText = text
         val passthroughSpans = spans
             .filter { it.style is MarkupStyle.Passthrough }
-            .sortedByDescending { it.start }
+            .sortedBy { it.start }
 
-        for (pSpan in passthroughSpans) {
-            val style = pSpan.style as MarkupStyle.Passthrough
-            val safeStart = pSpan.start.coerceIn(0, currentText.length)
-            val safeEnd = pSpan.end.coerceIn(safeStart, currentText.length)
-            currentText = currentText.replaceRange(safeStart, safeEnd, style.rawMarkdown)
+        val builder = if (passthroughSpans.isEmpty()) {
+            StringBuilder(text)
+        } else {
+            val sb = StringBuilder(text.length)
+            var pos = 0
+            for (pSpan in passthroughSpans) {
+                val style = pSpan.style as MarkupStyle.Passthrough
+                val safeStart = pSpan.start.coerceIn(0, text.length)
+                val safeEnd = pSpan.end.coerceIn(safeStart, text.length)
+                if (safeStart < pos) continue
+                if (safeStart > pos) sb.appendRange(text, pos, safeStart)
+                sb.append(style.rawMarkdown)
+                pos = safeEnd
+            }
+            if (pos < text.length) sb.appendRange(text, pos, text.length)
+            sb
         }
-
-        val builder = StringBuilder(currentText)
 
         val insertions = mutableListOf<Insertion>()
 

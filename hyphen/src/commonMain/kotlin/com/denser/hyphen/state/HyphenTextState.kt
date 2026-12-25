@@ -83,7 +83,11 @@ class HyphenTextState(
     val textFieldState = TextFieldState()
 
     /** The current plain text content of the editor, with all Markdown syntax stripped. */
-    val text: String get() = textFieldState.text.toString().replace('\u00A0', ' ')
+    val text: String
+        get() {
+            val raw = textFieldState.text.toString()
+            return if (raw.indexOf('\u00A0') == -1) raw else raw.replace('\u00A0', ' ')
+        }
 
     /** The current cursor position or selected range within [text]. */
     val selection: TextRange get() = textFieldState.selection
@@ -552,7 +556,18 @@ class HyphenTextState(
 
         saveSnapshot(force = !canUndo || isPasting || isWordBoundary)
 
-        val deletedNewlines = previousText.count { it == '\n' } > newText.count { it == '\n' }
+        val deletedNewlines = when {
+            !selection.collapsed -> {
+                val selStart = minOf(selection.start, selection.end).coerceIn(0, previousText.length)
+                val selEnd = maxOf(selection.start, selection.end).coerceIn(selStart, previousText.length)
+                (selStart until selEnd).any { previousText[it] == '\n' }
+            }
+            rawLengthDifference < 0 -> {
+                val deleteEnd = (changeOrigin - rawLengthDifference).coerceAtMost(previousText.length)
+                (changeOrigin until deleteEnd).any { previousText[it] == '\n' }
+            }
+            else -> false
+        }
 
         updateActiveTrigger(buffer, changeOrigin, rawLengthDifference)
 
@@ -561,6 +576,37 @@ class HyphenTextState(
             val deleteEnd = changeOrigin - rawLengthDifference
             safeSpans = safeSpans.filterNot { span ->
                 span.start >= changeOrigin && span.end <= deleteEnd
+            }
+        }
+
+        if (!isPasting) {
+            val editEndPrev = if (rawLengthDifference < 0) changeOrigin - rawLengthDifference else changeOrigin
+            val fenceIdx = safeSpans.indexOfFirst { span ->
+                span.style is MarkupStyle.Passthrough &&
+                    span.start <= editEndPrev &&
+                    span.end >= changeOrigin &&
+                    SmartParseRange.isEditStrictlyInsideCodeFenceBody(
+                        span = span,
+                        previousText = previousText,
+                        newText = newText,
+                        changeOrigin = changeOrigin,
+                        rawLengthDifference = rawLengthDifference,
+                        isNewlineInsertion = isNewlineInsertion,
+                        deletedNewlines = deletedNewlines,
+                    )
+            }
+            if (fenceIdx != -1) {
+                val fence = safeSpans[fenceIdx]
+                val shifted = SpanManager.shiftSpans(safeSpans, changeOrigin, rawLengthDifference)
+                val updatedFenceEnd = fence.end + rawLengthDifference
+                val updatedRaw = newText.substring(fence.start, updatedFenceEnd.coerceIn(fence.start, newText.length))
+                val updatedSpans = shifted.map { span ->
+                    if (span.style is MarkupStyle.Passthrough && span.start == fence.start) {
+                        span.copy(style = MarkupStyle.Passthrough(updatedRaw), end = updatedFenceEnd)
+                    } else span
+                }
+                replaceSpans(updatedSpans)
+                return
             }
         }
 
@@ -626,9 +672,11 @@ class HyphenTextState(
             }
 
             var baseSpans = if (markdownResult.rawDeletions.isNotEmpty()) {
+                val deletionMapper = MarkdownProcessor.DeletionMapper(markdownResult.rawDeletions)
+                val cleanLen = markdownResult.cleanText.length
                 shiftedToNewText.mapNotNull { span ->
-                    val mappedStart = markdownResult.mapRawToClean(span.start)
-                    val mappedEnd = markdownResult.mapRawToClean(span.end)
+                    val mappedStart = deletionMapper.map(span.start, cleanLen)
+                    val mappedEnd = deletionMapper.map(span.end, cleanLen)
                     if (mappedStart < mappedEnd) span.copy(start = mappedStart, end = mappedEnd) else null
                 }
             } else {
@@ -763,13 +811,13 @@ class HyphenTextState(
             if (span.start < changeOrigin) span else span.copy(start = span.start + lengthChange, end = span.end + lengthChange)
         }
 
+        val bufferStr = buffer.asCharSequence()
         val finalSpans = updatedSpans.mapNotNull { span ->
             val isHeading = span.style in StyleSets.allHeadings
 
             if (isHeading) {
                 if (span.start >= span.end) return@mapNotNull null
 
-                val bufferStr = buffer.asCharSequence()
                 val safeStart = span.start.coerceIn(0, bufferStr.length)
 
                 val lastNewline = bufferStr.lastIndexOf('\n', (safeStart - 1).coerceAtLeast(0))
@@ -1195,11 +1243,12 @@ class HyphenTextState(
      * @param end End index of the range to serialize, exclusive. Defaults to [text] length.
      * @return A Markdown-formatted string representing the specified range.
      */
-    fun toMarkdown(start: Int = 0, end: Int = text.length): String {
-        val safeStart = start.coerceIn(0, text.length)
-        val safeEnd = end.coerceIn(safeStart, text.length)
+    fun toMarkdown(start: Int = 0, end: Int = textFieldState.text.length): String {
+        val docLen = textFieldState.text.length
+        val safeStart = start.coerceIn(0, docLen)
+        val safeEnd = end.coerceIn(safeStart, docLen)
 
-        if (safeStart == 0 && safeEnd == text.length) {
+        if (safeStart == 0 && safeEnd == docLen) {
             _cachedMarkdown?.let { return it }
         }
 
@@ -1209,9 +1258,9 @@ class HyphenTextState(
         }
         
         val serialized = MarkdownSerializer.serialize(textFieldState.text.toString(), exportSpans, safeStart, safeEnd)
-        val result = serialized.replace('\u00A0', ' ')
+        val result = if (serialized.indexOf('\u00A0') == -1) serialized else serialized.replace('\u00A0', ' ')
 
-        if (safeStart == 0 && safeEnd == text.length) {
+        if (safeStart == 0 && safeEnd == docLen) {
             _cachedMarkdown = result
         }
         return result
@@ -1383,6 +1432,10 @@ class HyphenTextState(
     }
 
     internal fun saveSnapshot(force: Boolean = false) {
+        if (!force && historyManager.isDebouncing(false)) {
+            historyManager.refreshDebounce()
+            return
+        }
         historyManager.saveSnapshot(getCurrentSnapshot(), force)
     }
 

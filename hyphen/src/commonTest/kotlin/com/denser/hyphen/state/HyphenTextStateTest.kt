@@ -874,4 +874,33 @@ class HyphenTextStateTest {
         state.toggleCheckbox(0)
         assertTrue(state.canRedo)
     }
+
+    @Test
+    fun `editing inside closed code fence body updates passthrough rawMarkdown and toMarkdown`() {
+        val doc = "Intro\n```kotlin\nval x = 1\n```\nOutro"
+        val state = HyphenTextState(doc)
+        val insertPos = state.text.indexOf("1") + 1
+        state.typeAt(insertPos, "0")
+
+        val expected = "Intro\n```kotlin\nval x = 10\n```\nOutro"
+        assertEquals(expected, state.text)
+        assertEquals(expected, state.toMarkdown())
+        val fence = state.spans.single { it.style is MarkupStyle.Passthrough }
+        assertEquals("```kotlin\nval x = 10\n```", (fence.style as MarkupStyle.Passthrough).rawMarkdown)
+    }
+
+    @Test
+    fun `typing on arrow prose and inside single-line blockquote preserves formatting`() {
+        val doc = "Route a -> b quickly\n\n> Quoted **bold** text"
+        val state = HyphenTextState(doc)
+        state.typeAt(doc.indexOf("quickly") + 7, "!")
+        assertTrue(state.spans.any { it.style == MarkupStyle.Blockquote })
+        assertTrue(state.spans.any { it.style == MarkupStyle.Bold })
+
+        val boldEnd = state.text.indexOf("text") + 4
+        state.typeAt(boldEnd, "!")
+        assertEquals("Route a -> b quickly!\n\n> Quoted bold text!", state.text)
+        assertTrue(state.spans.any { it.style == MarkupStyle.Blockquote })
+        assertTrue(state.spans.any { it.style == MarkupStyle.Bold })
+    }
 }
