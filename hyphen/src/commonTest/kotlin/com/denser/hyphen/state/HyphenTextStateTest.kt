@@ -858,6 +858,31 @@ class HyphenTextStateTest {
     }
 
     @Test
+    fun `typing repeated unclosed trigger dismisses active trigger and skips bogus tag`() {
+        val state = HyphenTextState("", listOf(TriggerConfig("#", "tag")))
+        state.typeAt(0, "#")
+        assertNotNull(state.activeTrigger)
+        assertEquals("", state.activeTrigger?.query)
+
+        state.typeAt(1, "#")
+        assertNull(state.activeTrigger)
+
+        state.typeAt(2, "unusualtag ")
+        assertNull(state.activeTrigger)
+        assertTrue(state.spans.none { it.style is MarkupStyle.Mention })
+
+        val headingState = HyphenTextState("", listOf(TriggerConfig("#", "tag")))
+        headingState.typeAt(0, "#")
+        assertNotNull(headingState.activeTrigger)
+        headingState.typeAt(1, "#")
+        assertNull(headingState.activeTrigger)
+        headingState.typeAt(2, " Heading 2")
+        assertEquals("Heading 2", headingState.text)
+        assertTrue(headingState.spans.any { it.style == MarkupStyle.H2 })
+        assertTrue(headingState.spans.none { it.style is MarkupStyle.Mention })
+    }
+
+    @Test
     fun `collapsed inline toggleStyle and no-op toggleCheckbox preserve redo stack`() {
         val state = HyphenTextState("plain line")
         state.select(0, 5)

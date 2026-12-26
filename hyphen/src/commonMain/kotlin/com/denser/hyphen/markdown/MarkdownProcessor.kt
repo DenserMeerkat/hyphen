@@ -73,3 +73,18 @@ internal object MarkdownProcessor {
         cleanLength: Int,
     ): Int = DeletionMapper(deletions).map(rawOffset, cleanLength)
 }
+
+internal fun isHorizontalRule(rawMarkdown: String): Boolean {
+    val line = rawMarkdown.trimStart().lineSequence().firstOrNull()?.trim().orEmpty()
+    if (line.length < 3) return false
+    val marker = line.firstOrNull { it == '-' || it == '*' || it == '_' } ?: return false
+    var count = 0
+    for (ch in line) {
+        when (ch) {
+            marker -> count++
+            ' ', '\t' -> {}
+            else -> return false
+        }
+    }
+    return count >= 3
+}

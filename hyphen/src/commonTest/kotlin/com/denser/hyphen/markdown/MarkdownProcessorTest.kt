@@ -456,4 +456,28 @@ class MarkdownProcessorTest {
         assertEquals(true, normalizeMarkdownInput(clean) === clean)
         assertEquals("- item\nhello world ", normalizeMarkdownInput("• item\nhello world\u00A0"))
     }
+
+    @Test
+    fun `repeated unclosed triggers do not produce bogus mentions while headings and closed triggers still work`() {
+        val triggers = listOf(
+            TriggerConfig("@", "user"),
+            TriggerConfig("#", "tag"),
+            TriggerConfig("{", "var", endTrigger = "}"),
+            TriggerConfig("{{", "var", endTrigger = "}}"),
+        )
+        val doc = "#normaltag ##unusualtag ###three ######six @@bob ## Heading 2 {{dyn}}"
+        val res = MarkdownProcessor.process(doc, cursorPosition = doc.length, triggerConfigs = triggers)
+        assertNotNull(res)
+        val mentions = res.newSpans.mapNotNull { it.style as? MarkupStyle.Mention }
+        assertEquals(2, mentions.size)
+        assertEquals(true, mentions.any { it.scheme == "tag" && it.id == "normaltag" })
+        assertEquals(true, mentions.any { it.scheme == "var" && it.id == "dyn" && it.display == "{{dyn}}" })
+
+        val headingDoc = "## Heading 2"
+        val headingRes = MarkdownProcessor.process(headingDoc, cursorPosition = 0, triggerConfigs = triggers)
+        assertNotNull(headingRes)
+        assertEquals("Heading 2", headingRes.cleanText)
+        assertEquals(true, headingRes.newSpans.any { it.style == MarkupStyle.H2 })
+        assertEquals(true, headingRes.newSpans.none { it.style is MarkupStyle.Mention })
+    }
 }

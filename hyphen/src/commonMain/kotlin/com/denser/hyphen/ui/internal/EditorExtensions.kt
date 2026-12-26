@@ -72,6 +72,16 @@ internal fun handleEditorKey(
 
     if (!canEdit) return false
 
+    fun insertPlainNewline() {
+        state.saveSnapshot(force = true)
+        state.textFieldState.edit {
+            val selStart = minOf(selection.start, selection.end)
+            val selEnd = maxOf(selection.start, selection.end)
+            replace(selStart, selEnd, "\n")
+            state.processInput(this)
+        }
+    }
+
     return when {
         isPrimaryModifier && !isShift && !isAlt && key == Key.Enter -> {
             state.toggleCheckbox(state.selection.start)
@@ -116,13 +126,7 @@ internal fun handleEditorKey(
                 }
             }
             if (!consumed) {
-                state.saveSnapshot(force = true)
-                state.textFieldState.edit {
-                    val selStart = minOf(selection.start, selection.end)
-                    val selEnd = maxOf(selection.start, selection.end)
-                    replace(selStart, selEnd, "\n")
-                    state.processInput(this)
-                }
+                insertPlainNewline()
                 consumed = true
             }
             consumed
@@ -155,8 +159,11 @@ internal fun handleEditorKey(
             }
         }
 
-        isPrimaryModifier && isShift -> {
+        isPrimaryModifier && isShift && !isAlt -> {
             when (key) {
+                Key.Enter -> {
+                    if (isSingleLine) false else { insertPlainNewline(); true }
+                }
                 Key.S -> { state.toggleStyle(MarkupStyle.Strikethrough); true }
                 Key.H -> { state.toggleStyle(MarkupStyle.Highlight); true }
                 Key.X -> { state.toggleStyle(MarkupStyle.Strikethrough); true }
@@ -165,7 +172,7 @@ internal fun handleEditorKey(
             }
         }
 
-        isPrimaryModifier && isAlt && key == Key.X -> {
+        isPrimaryModifier && isAlt && !isShift && key == Key.X -> {
             state.toggleStyle(MarkupStyle.Strikethrough)
             true
         }

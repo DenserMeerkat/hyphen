@@ -8,6 +8,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
+import com.denser.hyphen.markdown.isHorizontalRule
 import com.denser.hyphen.model.MarkupStyle
 import com.denser.hyphen.model.MarkupStyleRange
 import com.denser.hyphen.model.SpanInputDevice
@@ -390,19 +391,4 @@ internal fun classifyPassthrough(rawMarkdown: String): PassthroughKind {
         isHorizontalRule(trimmed) -> PassthroughKind.HorizontalRule
         else -> PassthroughKind.Other
     }
-}
-
-private fun isHorizontalRule(trimmed: String): Boolean {
-    val line = trimmed.lineSequence().firstOrNull()?.trim().orEmpty()
-    if (line.length < 3) return false
-    val marker = line.firstOrNull { it == '-' || it == '*' || it == '_' } ?: return false
-    var count = 0
-    for (ch in line) {
-        when (ch) {
-            marker -> count++
-            ' ', '\t' -> {}
-            else -> return false
-        }
-    }
-    return count >= 3
 }

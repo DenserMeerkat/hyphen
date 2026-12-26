@@ -131,6 +131,8 @@ internal object TriggerMentionScanner {
                 if (config.endTrigger.isNullOrEmpty()) {
                     if (prevChar != null && (prevChar.isWordChar() || prevChar == '[')) continue
                     val queryStart = pos + trigger.length
+                    if (pos - trigger.length >= run.first && text.startsWith(trigger, pos - trigger.length)) continue
+                    if (queryStart + trigger.length <= run.last + 1 && text.startsWith(trigger, queryStart)) continue
                     var queryEnd = queryStart
                     while (queryEnd <= run.last && !text[queryEnd].isWhitespace() && text[queryEnd] != '\u00A0') {
                         queryEnd++

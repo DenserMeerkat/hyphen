@@ -417,4 +417,74 @@ class EditorExtensionsTest {
         assertEquals("Intro\nTitle", headingBuffer.text.toString())
         assertTrue(headingState.spans.any { it.style is MarkupStyle.H1 })
     }
+
+    @Test
+    fun testHandleEditorKey_ctrlShiftEnter_insertsPlainNewlineAndRespectsSingleLine() {
+        val bulletState = HyphenTextState("- Item 1")
+        bulletState.textFieldState.edit { selection = TextRange(8) }
+        bulletState.updateSelection(TextRange(8))
+
+        assertTrue(
+            handleEditorKey(
+                key = Key.Enter,
+                isPrimaryModifier = true,
+                isShift = true,
+                isAlt = false,
+                state = bulletState,
+            )
+        )
+        assertEquals("- Item 1\n", bulletState.text)
+
+        val checkboxState = HyphenTextState("- [ ] Task 1")
+        checkboxState.textFieldState.edit { selection = TextRange(12) }
+        checkboxState.updateSelection(TextRange(12))
+
+        assertTrue(
+            handleEditorKey(
+                key = Key.Enter,
+                isPrimaryModifier = true,
+                isShift = true,
+                isAlt = false,
+                state = checkboxState,
+            )
+        )
+        assertEquals("- [ ] Task 1\n", checkboxState.text)
+
+        val singleLineState = HyphenTextState("Hello")
+        singleLineState.textFieldState.edit { selection = TextRange(5) }
+        singleLineState.updateSelection(TextRange(5))
+
+        assertTrue(
+            !handleEditorKey(
+                key = Key.Enter,
+                isPrimaryModifier = true,
+                isShift = true,
+                isAlt = false,
+                state = singleLineState,
+                isSingleLine = true,
+            )
+        )
+        assertEquals("Hello", singleLineState.text)
+    }
+
+    @Test
+    fun testHandleEditorKey_ctrlAltShift_doesNotTriggerShiftShortcuts() {
+        val state = HyphenTextState("Hello")
+        state.textFieldState.edit { selection = TextRange(0, 5) }
+        state.updateSelection(TextRange(0, 5))
+
+        for (key in listOf(Key.Enter, Key.S, Key.H, Key.X, Key.Z)) {
+            assertTrue(
+                !handleEditorKey(
+                    key = key,
+                    isPrimaryModifier = true,
+                    isShift = true,
+                    isAlt = true,
+                    state = state,
+                )
+            )
+        }
+        assertEquals("Hello", state.text)
+        assertTrue(state.spans.isEmpty())
+    }
 }
