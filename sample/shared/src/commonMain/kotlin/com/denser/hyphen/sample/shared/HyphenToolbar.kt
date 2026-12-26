@@ -32,6 +32,7 @@ import hyphen.sample.shared.generated.resources.Res
 import hyphen.sample.shared.generated.resources.check_box_24dp
 import hyphen.sample.shared.generated.resources.checklist_24dp
 import hyphen.sample.shared.generated.resources.code_24dp
+import hyphen.sample.shared.generated.resources.code_blocks_24dp
 import hyphen.sample.shared.generated.resources.format_bold_24dp
 import hyphen.sample.shared.generated.resources.format_ink_highlighter_24dp
 import hyphen.sample.shared.generated.resources.format_italic_24dp
@@ -191,6 +192,13 @@ fun HyphenToolbar(
                     contentDescription = "Blockquote",
                     isActive = state.hasStyle(MarkupStyle.Blockquote),
                     onClick = { state.toggleStyle(MarkupStyle.Blockquote) }
+                )
+
+                FormatToggleButton(
+                    icon = Res.drawable.code_blocks_24dp,
+                    contentDescription = "Code Block",
+                    isActive = state.isInCodeBlock(),
+                    onClick = { state.toggleCodeBlock() }
                 )
 
                 FormatToggleButton(

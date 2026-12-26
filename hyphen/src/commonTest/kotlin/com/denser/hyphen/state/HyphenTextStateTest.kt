@@ -928,4 +928,91 @@ class HyphenTextStateTest {
         assertTrue(state.spans.any { it.style == MarkupStyle.Blockquote })
         assertTrue(state.spans.any { it.style == MarkupStyle.Bold })
     }
+
+    @Test
+    fun `toggleCodeBlock inserts empty fence on empty line and supports typing and unwrap`() {
+        val state = HyphenTextState("")
+        state.isFocused = true
+        state.select(0)
+
+        state.toggleCodeBlock()
+        assertEquals("```\n\n```", state.text)
+        assertEquals(TextRange(4), state.selection)
+        assertTrue(state.isInCodeBlock())
+
+        state.typeAt(4, "val a = 1")
+        assertEquals("```\nval a = 1\n```", state.text)
+        assertEquals("```\nval a = 1\n```", state.toMarkdown())
+
+        state.toggleCodeBlock()
+        assertEquals("val a = 1", state.text)
+        assertFalse(state.isInCodeBlock())
+    }
+
+    @Test
+    fun `toggleCodeBlock wraps current line preserves cursor unwraps language fence and supports single undo`() {
+        val state = HyphenTextState("Hello\nWorld")
+        state.isFocused = true
+        state.select(2)
+
+        state.toggleCodeBlock()
+        assertEquals("```\nHello\n```\nWorld", state.text)
+        assertEquals(TextRange(6), state.selection)
+        assertTrue(state.isInCodeBlock())
+
+        state.undo()
+        assertEquals("Hello\nWorld", state.text)
+        assertEquals(TextRange(2), state.selection)
+        assertFalse(state.isInCodeBlock())
+
+        state.redo()
+        assertEquals("```\nHello\n```\nWorld", state.text)
+        assertTrue(state.isInCodeBlock())
+
+        val langState = HyphenTextState("Intro\n```kotlin\nval x = 1\n```\nOutro")
+        langState.isFocused = true
+        val pos = langState.text.indexOf("x")
+        langState.select(pos)
+        assertTrue(langState.isInCodeBlock())
+
+        langState.toggleCodeBlock()
+        assertEquals("Intro\nval x = 1\nOutro", langState.text)
+        assertEquals(TextRange(langState.text.indexOf("x")), langState.selection)
+        assertFalse(langState.isInCodeBlock())
+    }
+
+    @Test
+    fun `toggleCodeBlock wraps multiline selection excludes trailing newline and clears inline styles`() {
+        val state = HyphenTextState("# Title\n**bold** and `code`\nAfter")
+        state.isFocused = true
+        val selEnd = state.text.indexOf("After")
+        state.select(0, selEnd)
+        state.isFocused = false
+        state.select(selEnd, selEnd)
+
+        state.toggleCodeBlock()
+        assertEquals("```\nTitle\nbold and code\n```\nAfter", state.text)
+        assertTrue(state.isInCodeBlock())
+        assertTrue(state.spans.none { it.style == MarkupStyle.H1 })
+        assertTrue(state.spans.none { it.style == MarkupStyle.Bold })
+        assertTrue(state.spans.none { it.style == MarkupStyle.InlineCode })
+        assertEquals("```\nTitle\nbold and code\n```\nAfter", state.toMarkdown())
+    }
+
+    @Test
+    fun `toggleCodeBlock uses longer fence when content contains triple backticks`() {
+        val state = HyphenTextState("val marker = \"```\"")
+        state.isFocused = true
+        state.select(0)
+
+        state.toggleCodeBlock()
+        assertEquals("````\nval marker = \"```\"\n````", state.text)
+        assertTrue(state.isInCodeBlock())
+        val fence = state.spans.single { it.style is MarkupStyle.Passthrough }
+        assertEquals(state.text, (fence.style as MarkupStyle.Passthrough).rawMarkdown)
+
+        state.toggleCodeBlock()
+        assertEquals("val marker = \"```\"", state.text)
+        assertFalse(state.isInCodeBlock())
+    }
 }

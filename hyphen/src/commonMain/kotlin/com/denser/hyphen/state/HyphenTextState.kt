@@ -13,6 +13,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.text.TextRange
+import com.denser.hyphen.markdown.CodeFenceInfo
 import com.denser.hyphen.markdown.CodeFenceUtils
 import com.denser.hyphen.markdown.MarkdownProcessor
 import com.denser.hyphen.markdown.MarkdownSerializer
@@ -1123,6 +1124,137 @@ class HyphenTextState(
         if (activeSpanInteraction?.span == span) dismissSpanInteraction()
         clearPendingOverrides()
         selectionManager.clear()
+    }
+
+    /** Returns `true` when the current selection lies within a fenced code block. */
+    fun isInCodeBlock(): Boolean {
+        val (selStart, selEnd) = resolvedSelection()
+        return findCodeFenceSpan(selStart, selEnd) != null
+    }
+
+    /**
+     * Wraps the selected line(s) in a fenced code block, or unwraps the enclosing
+     * code block when the selection is already inside one.
+     */
+    fun toggleCodeBlock() {
+        val (selStart, selEnd) = resolvedSelection()
+        val existingFence = findCodeFenceSpan(selStart, selEnd)
+        val snapshotBefore = getCurrentSnapshot()
+
+        clearPendingOverrides()
+        updateActiveTrigger(null)
+
+        val baseSpans: List<MarkupStyleRange>
+        val newCursor: Int
+
+        if (existingFence != null) {
+            val (span, info) = existingFence
+            val raw = (span.style as MarkupStyle.Passthrough).rawMarkdown
+            val bodyRange = CodeFenceUtils.extractBodyRange(raw, info)
+            val body = CodeFenceUtils.extractBody(raw, info)
+            val newStart = span.start + (selStart - span.start - bodyRange.first).coerceIn(0, body.length)
+            val newEnd = span.start + (selEnd - span.start - bodyRange.first).coerceIn(0, body.length)
+
+            textFieldState.edit {
+                val safeEnd = span.end.coerceIn(span.start, length)
+                replace(span.start, safeEnd, body)
+                this.selection = TextRange(newStart.coerceIn(0, length), newEnd.coerceIn(0, length))
+            }
+            val remaining = _spans.filterNot { it === span }
+            baseSpans = SpanManager.spliceRange(remaining, span.start, span.end, body.length)
+            newCursor = newStart
+            if (activeSpanInteraction?.span == span) dismissSpanInteraction()
+        } else {
+            val currentText = text
+            val lineStarts = BlockStyleManager.selectedLineStarts(
+                currentText,
+                selStart,
+                selEnd,
+                excludeTrailingNewlineBoundary = true,
+            )
+            val blockStart = lineStarts.first()
+            val blockEnd = BlockStyleManager.lineEndAt(currentText, lineStarts.last())
+            val blockText = currentText.substring(blockStart, blockEnd)
+            val fence = "`".repeat(maxOf(3, longestBacktickRun(blockText) + 1))
+            val wrapped = "$fence\n$blockText\n$fence"
+            val openLen = fence.length + 1
+            val newStart = selStart + openLen
+            val newEnd = (selEnd + openLen).coerceAtMost(blockStart + openLen + blockText.length)
+
+            textFieldState.edit {
+                replace(blockStart, blockEnd, wrapped)
+                this.selection = TextRange(newStart.coerceIn(0, length), maxOf(newStart, newEnd).coerceIn(0, length))
+            }
+            val stripped = if (blockStart < blockEnd) {
+                _spans.flatMap { SpanManager.subtractRange(it, blockStart, blockEnd) }
+            } else {
+                _spans.toList()
+            }
+            baseSpans = SpanManager.spliceRange(stripped, blockStart, blockEnd, wrapped.length)
+            newCursor = newStart
+        }
+
+        historyManager.saveSnapshot(snapshotBefore, force = true)
+        reparseAfterCodeFenceToggle(baseSpans, newCursor)
+        selectionManager.clear()
+    }
+
+    private fun findCodeFenceSpan(selStart: Int, selEnd: Int): Pair<MarkupStyleRange, CodeFenceInfo>? {
+        for (span in _spans) {
+            val raw = (span.style as? MarkupStyle.Passthrough)?.rawMarkdown ?: continue
+            if (selStart < span.start || selEnd > span.end) continue
+            val info = CodeFenceUtils.parseOpening(raw) ?: continue
+            return span to info
+        }
+        return null
+    }
+
+    private fun longestBacktickRun(value: String): Int {
+        var maxRun = 0
+        var run = 0
+        for (ch in value) {
+            if (ch == '`') {
+                run++
+                if (run > maxRun) maxRun = run
+            } else {
+                run = 0
+            }
+        }
+        return maxRun
+    }
+
+    private fun reparseAfterCodeFenceToggle(baseSpans: List<MarkupStyleRange>, cursor: Int) {
+        val currentText = text
+        val result = MarkdownProcessor.process(currentText, cursor, triggerConfigs)
+        val nonBlockBase = baseSpans.filterNot { BlockStyleManager.isBlockStyle(it.style) }
+        if (result == null) {
+            replaceSpans(SpanManager.consolidateSpans(nonBlockBase))
+            return
+        }
+        val mappedBase = if (result.rawDeletions.isNotEmpty()) {
+            val mapper = MarkdownProcessor.DeletionMapper(result.rawDeletions)
+            val cleanLen = result.cleanText.length
+            textFieldState.edit {
+                replace(0, length, result.cleanText)
+                selection = TextRange(result.newCursorPosition.coerceIn(0, length))
+            }
+            nonBlockBase.mapNotNull { span ->
+                val s = mapper.map(span.start, cleanLen)
+                val e = mapper.map(span.end, cleanLen)
+                if (s < e) span.copy(start = s, end = e) else null
+            }
+        } else {
+            nonBlockBase
+        }
+        val suppressors = result.newSpans.filter {
+            it.style is MarkupStyle.InlineCode || it.style is MarkupStyle.Passthrough
+        }
+        val filteredBase = if (suppressors.isNotEmpty()) {
+            SmartParseRange.suppressInlineStylesInRanges(mappedBase, suppressors)
+        } else {
+            mappedBase
+        }
+        replaceSpans(SpanManager.consolidateSpans(SpanManager.mergeSpans(filteredBase, result.newSpans)))
     }
 
     private fun replaceSpanInternal(
