@@ -1,3 +1,20 @@
+## [0.8.0-alpha01] - 2026-12-26
+
+### ✨ Added
+* **AST Parser**: Replaced regex parsing with a GFM-aware AST engine (`#6`).
+* **Code Blocks & Dividers**: Interactive code cards (language picker, copy, highlighting, `toggleCodeBlock()`) (`#16`) and `DividerStyle` rules.
+* **Span Interactions**: `HyphenInteractions` DSL, typed scopes, and `HyphenSpanPopover`.
+* **Queries & Stats**: `mentions()`, `links()`, `headings()`, `checkboxes()`, `plainText()`, counts, and `documentStats()`.
+* **List & Checkbox Styles**: Default `'•'` bullet marker and customizable `CheckboxStyle` (`#14`).
+
+### ⚠️ Breaking
+* **Style & Interaction APIs**: Grouped `HyphenStyleConfig` presets (`system`/`light`/`dark`), replaced `ListItemStyle` with `BulletListStyle` / `OrderedListStyle` / `CheckboxStyle`, and replaced legacy link/mention configs with `HyphenInteractions`.
+
+### 🛠️ Fixed
+* **Triggers & Shortcuts**: Fixed repeated unclosed triggers (`##tag`, `@@user`) (`#17`), added `Ctrl/Cmd+Shift+Enter`, and tightened modifier guards.
+
+---
+
 ## [0.7.1-alpha03] - 2026-11-20
 
 ### 🛠️ Fixed
