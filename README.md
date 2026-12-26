@@ -2,7 +2,7 @@
 
 <picture>
   <source srcset="assets/images/banner.jpg">
-  <img alt="Hyphen — WYSIWYG Markdown editor for Compose Multiplatform" src="docs/images/banner.jpg">
+  <img alt="Hyphen — WYSIWYG Markdown editor for Compose Multiplatform" src="assets/images/banner.jpg">
 </picture>
 
 <br>
@@ -28,13 +28,6 @@
   <source media="(prefers-color-scheme: light)" srcset="assets/images/demo_light.png">
   <img alt="Hyphen editor Demo screenshot" src="assets/images/demo_light.png" width="100%">
 </picture>
-
-## Key Pillars
-
-*   🚀 **Markdown-Native State**: Markdown is the source of truth. The editor state is built directly around Markdown, ensuring consistent serialization.
-*   ✍️ **Instant Inline Formatting**: Type Markdown tags directly (`**`, `_`, `#`) and watch them transform instantly under the cursor. No preview split-panes, no mode-switching.
-*   📋 **Smart Clipboard Serialization**: Copying formatted content automatically serializes it into Markdown, allowing users to paste directly into Slack, Discord, GitHub, or Obsidian.
-*   🏷️ **Triggers & Autocomplete**: Define trigger symbols like `@` or `#` to invoke suggestion overlays with built-in hardware keyboard navigation, hover cards, and context menus.
 
 ---
 
@@ -83,22 +76,14 @@ Full hardware keyboard support on Desktop and Web:
 | `Ctrl / Cmd + B`         | Toggle bold                     |
 | `Ctrl / Cmd + I`         | Toggle italic                   |
 | `Ctrl / Cmd + U`         | Toggle underline                |
-| `Ctrl / Cmd + Shift + S` | Toggle strikethrough            |
-| `Ctrl / Cmd + Shift + X` | Toggle strikethrough            |
-| `Ctrl / Cmd + Alt + X`   | Toggle strikethrough            |
+| `Ctrl / Cmd + Shift + S` / `Shift + X` / `Alt + X` | Toggle strikethrough |
 | `Ctrl / Cmd + Shift + H` | Toggle highlight                |
 | `Ctrl / Cmd + Space`     | Clear all styles on selection   |
-| `Ctrl / Cmd + 1`         | Toggle Heading 1                |
-| `Ctrl / Cmd + 2`         | Toggle Heading 2                |
-| `Ctrl / Cmd + 3`         | Toggle Heading 3                |
-| `Ctrl / Cmd + 4`         | Toggle Heading 4                |
-| `Ctrl / Cmd + 5`         | Toggle Heading 5                |
-| `Ctrl / Cmd + 6`         | Toggle Heading 6                |
+| `Ctrl / Cmd + 1–6`       | Toggle Heading 1–6              |
 | `Ctrl / Cmd + Enter`     | Toggle checkbox on current line |
 | `Ctrl / Cmd + K`         | Toggle link on selection        |
 | `Ctrl / Cmd + Z`         | Undo                            |
-| `Ctrl / Cmd + Y`         | Redo                            |
-| `Ctrl / Cmd + Shift + Z` | Redo                            |
+| `Ctrl / Cmd + Y` / `Shift + Z` | Redo                      |
 
 ### ↩️ Granular Undo & Redo History
 
@@ -140,20 +125,7 @@ kotlin {
 }
 ```
 
-> `commonMain` is the source set that compiles for every target at once — Android, Desktop, and Web. Declaring Hyphen there means you write the dependency once and all platforms pick it up automatically.
-
-### Using string notation
-
-```kotlin
-// shared/build.gradle.kts
-kotlin {
-    sourceSets {
-        commonMain.dependencies {
-            implementation("io.github.densermeerkat:hyphen:0.7.1-alpha03")
-        }
-    }
-}
-```
+Or directly in `commonMain.dependencies`: `implementation("io.github.densermeerkat:hyphen:0.7.1-alpha03")`.
 
 ## Quick Start
 
@@ -501,6 +473,8 @@ val clipboard = LocalHyphenRawClipboard.current ?: LocalClipboard.current
 | `toggleLink()`                | `Unit`                      | Wraps selection in a link, or opens an existing link at the cursor for editing.            |
 | `updateLink(span, text, url)` | `Unit`                      | Updates an existing link's display text and URL.                                           |
 | `updateCodeFenceLanguage(span, newLanguage)` | `Unit`       | Updates the info-string language of a fenced code block while preserving cursor/selection. |
+| `isInCodeBlock()`             | `Boolean`                   | `true` if the current selection lies within a fenced code block.                           |
+| `toggleCodeBlock()`           | `Unit`                      | Wraps selected line(s) in a fenced code block, or unwraps the enclosing code block.        |
 | `completeMention(id, display, triggerEnd?, trigger?)` | `Unit`       | Completes the active trigger, replacing the query with a formatted mention span.           |
 | `dismissActiveTrigger()`      | `Unit`                      | Clears the currently active trigger state, dismissing suggestions popups.                  |
 | `activateTrigger(config, query)` | `Unit`                   | Programmatically activates an autocomplete trigger at the current cursor position.          |
@@ -515,6 +489,22 @@ val clipboard = LocalHyphenRawClipboard.current ?: LocalClipboard.current
 | `setMarkdownAsync(markdown)`  | `Unit` (suspend)            | Same as `setMarkdown`, but runs heavy parsing on `Dispatchers.Default` for large files.    |
 | `markdownFlow`                | `Flow<String>`              | Emits the serialized Markdown string on every text or formatting change.                   |
 
+Span helpers: `textOf(span)`, `markdownOf(span)`, `removeSpan(span)`, `editLink(span)`, `dismissLinkEdit()`, `openSpanInteraction(...)`, `dismissSpanInteraction()`, `replaceSpanText(span, replacement, keepStyle)`, and `replaceMention(span, newDisplay, newScheme, newId)`.
+
+### Queries & Stats Extensions (`HyphenTextState`)
+
+| Function                                | Return                   | Description                                                                                 |
+|:----------------------------------------|:-------------------------|:--------------------------------------------------------------------------------------------|
+| `mentions(scheme?)`                     | `List<MarkupStyleRange>` | Completed mention spans (excluding active trigger drafts), optionally filtered by scheme.  |
+| `links()`                               | `List<MarkupStyleRange>` | All link spans, sorted by start.                                                            |
+| `headings(levels?)`                     | `List<MarkupStyleRange>` | Heading spans whose level (`1..6`) is in `levels`, sorted by start.                         |
+| `checkboxes(checked?)`                  | `List<MarkupStyleRange>` | Checkbox spans filtered by `checked` (`null` returns both), sorted by start.                |
+| `plainText()`                           | `String`                 | Plain text without block prefixes, code fence markers, or horizontal rules.                 |
+| `characterCount(includeWhitespace?)`    | `Int`                    | Character count of `plainText()`, excluding `\n`.                                           |
+| `wordCount()`                           | `Int`                    | Whitespace-delimited word count of `plainText()`.                                           |
+| `lineCount()`                           | `Int`                    | Line count of `plainText()` (`0` when empty).                                               |
+| `documentStats()`                       | `HyphenDocumentStats`    | Single-pass snapshot of character, word, line, mention, link, heading, and checkbox counts. |
+
 ### `HyphenStyleConfig`
 
 Hyphen ships adaptive light/dark presets (`HyphenStyleConfig.system()`, `.light()`, `.dark()`, `.fromColors(...)`) with a `@HyphenStylesDsl` override block and grouped sub-configs:
@@ -525,15 +515,15 @@ Hyphen ships adaptive light/dark presets (`HyphenStyleConfig.system()`, `.light(
 | `headings` | `HeadingStyles` | `h1`..`h6` (relative `em` multipliers by default: `1.4.em`, `1.27.em`, `1.13.em`, `1.0.em`) |
 | `code` | `CodeStyles` | `inlineStyle`, `inlinePill`, `blockStyle`, `blockBackground`, `blockCornerRadius`, `fenceMarkerColor`, `showLanguagePicker`, `showCopyButton`, `languages`, `chipStyle`, `highlighter` |
 | `blockquote` | `BlockquoteStyle` | `textStyle`, `barColor`, `barWidth`, `barCornerRadius`, `backgroundColor` (`Color.Gray.copy(alpha = 0.08f)` by default), `cornerRadius` |
-| `lists` | `ListStyles` | `bullet`, `ordered`, `checkboxChecked`, `checkboxUnchecked` |
+| `lists` | `ListStyles` | `bullet` (`BulletListStyle`), `ordered` (`OrderedListStyle`), `checkbox` (`CheckboxStyle`) |
 | `divider` | `DividerStyle` | `color`, `thickness`, `revealedTextColor`, `lineStyle` (`Solid`/`Dashed`/`Dotted`), `horizontalInset`, `pathEffect` (`---` is hidden at rest and revealed in place of the rule when cursor/selection touches that line) |
 | `link` | `SpanStyle` | Default link text style (color + underline) |
 | `mentions` | `MentionStyles` | `default`, `defaultPill`, `byScheme`, `pillsByScheme` |
 | `indentSpaces` | `Int` | Spaces inserted/removed per `Tab` / `Shift+Tab` indent step (default `2`) |
 
-Built-in visual defaults include viewport-culled rounded pills (inline code and highlight; mention pills are opt-in via `mentions.defaultPill` / `mentions.pillsByScheme`), full-width rounded code cards with closed fence markers hidden at rest (revealing on cursor/selection), an end-edge language dropdown (`state.updateCodeFenceLanguage(...)`) aligned with the footer `Copy` button, pluggable cached `CodeHighlighter` support (plain-text fences `""`, `"plain"`, `"text"`, `"txt"`, `"plaintext"`, `"none"` skip highlighting), GitHub-style blockquote bars with shaded background in the horizontal gutter, and auto-closing fenced code blocks on Enter.
+Defaults include rounded pills for inline code and highlight (mention pills are opt-in via `mentions.defaultPill` / `mentions.pillsByScheme`), full-width rounded code cards with auto-hidden closed fences, a language dropdown (`state.updateCodeFenceLanguage(...)`) and `Copy` button, pluggable `CodeHighlighter` support, and GitHub-style blockquote bars.
 
-Customize code block chrome via `interactions = hyphenInteractions { codeBlock = codeBlock.copy(...) }` (constrained to the fence line height with `clipToBounds()` and width budgeting against revealed ```` ``` ```` text; `headerEnd` / `footerEnd` align flush to the card corner while default chips add a `4.dp` margin):
+Customize code block chrome via `interactions = hyphenInteractions { codeBlock = codeBlock.copy(...) }`:
 
 ```kotlin
 HyphenBasicTextEditor(
@@ -572,8 +562,6 @@ Build a `HyphenInteractions` via constructor or `hyphenInteractions { ... }` DSL
 Only `links` are active out of the box; `mentions`, `inlineCode`, `passthrough`, and `other` stay passive until you register a handler or `onEvent`.
 
 Use `HyphenLinkActions(scope, onDismiss = ...)` to embed the built-in link actions inside a `HyphenSpanPopover`, a Material 3 `ModalBottomSheet`, or a custom dialog, and `HyphenSpanPopover(onDismiss, focusable)` for scroll-tracked, span-anchored popovers.
-
-`HyphenTextState` also exposes `textOf(span)`, `markdownOf(span)`, `removeSpan(span)`, `editLink(span)`, `dismissLinkEdit()`, `openSpanInteraction(...)`, `dismissSpanInteraction()`, `replaceSpanText(span, replacement, keepStyle)`, and `replaceMention(span, newDisplay, newScheme, newId)`.
 
 ### `TriggerSuggestions`
 
@@ -633,15 +621,22 @@ MarkupStyle.Passthrough
 MarkupStyle.Mention(display, scheme, id)
 ```
 
-### `ListItemStyle`
+### `BulletListStyle`, `OrderedListStyle` & `CheckboxStyle`
 
-Controls the prefix marker and content text of a list item independently. Used by `lists.bullet`
-and `lists.ordered` on `HyphenStyleConfig`.
+`HyphenStyleConfig.lists` (`ListStyles`) groups `bullet`, `ordered`, and `checkbox`:
 
-| Property       | Type         | Default | Description                                          |
-|----------------|--------------|---------|------------------------------------------------------|
-| `prefixStyle`  | `SpanStyle?` | `null`  | Applied to the marker (`- `, `1. `).                 |
-| `contentStyle` | `SpanStyle?` | `null`  | Applied to the text after the marker.                |
+| Type | Property | Type | Default | Description |
+|---|---|---|---|---|
+| `BulletListStyle` | `prefixStyle` | `SpanStyle?` | `null` | Applied to the marker (`- `, `* `, or `• `). |
+| `BulletListStyle` | `contentStyle` | `SpanStyle?` | `null` | Applied to the text after the marker. |
+| `BulletListStyle` | `marker` | `Char?` | `'•'` | Optional 1:1 visual replacement for `-` / `*` (pass `null` for raw `-` / `*`). Stored Markdown stays `- ` / `* `. |
+| `OrderedListStyle` | `prefixStyle` | `SpanStyle?` | `null` | Applied to the marker (`1. `). |
+| `OrderedListStyle` | `contentStyle` | `SpanStyle?` | `null` | Applied to the text after the marker. |
+| `CheckboxStyle` | `checkedText` | `SpanStyle?` | Strikethrough | Label text style for checked items. |
+| `CheckboxStyle` | `uncheckedText` | `SpanStyle?` | `null` | Label text style for unchecked items. |
+| `CheckboxStyle` | `colors` | `CheckboxColors?` | `null` | Optional Material 3 colors override for the default checkbox. |
+| `CheckboxStyle` | `scale` | `Float` | `0.85f` | Scale multiplier relative to editor font size. |
+| `CheckboxStyle` | `content` | `(@Composable (Boolean, Boolean) -> Unit)?` | `null` | Optional custom composable inside the scroll-safe tap target. |
 
 ### `BlockquoteStyle`
 
@@ -655,26 +650,6 @@ Controls the left pill bar, text style, and optional background highlight of blo
 | `barCornerRadius` | `Dp` | `2.dp` | Corner radius of the vertical bar. |
 | `backgroundColor` | `Color` | `Color.Gray.copy(alpha = 0.08f)` | Optional background highlight color. |
 | `cornerRadius` | `Dp` | `4.dp` | Corner radius of the optional background highlight. |
-
-### Checklist Styling
-
-Checkboxes in Hyphen are rendered as native Material3 widgets overlaid on the editor with scroll-safe
-tap handling (dragging starting on a checkbox scrolls the document; tapping toggles without moving
-the cursor). Use `lists.checkboxChecked` and `lists.checkboxUnchecked` to style the **label text**:
-
-```kotlin
-HyphenBasicTextEditor(
-    state = state,
-    styleConfig = HyphenStyleConfig.system {
-        lists = lists.copy(
-            checkboxChecked = SpanStyle(
-                textDecoration = TextDecoration.LineThrough,
-                color = Color.Gray,
-            ),
-        )
-    },
-)
-```
 
 ---
 
