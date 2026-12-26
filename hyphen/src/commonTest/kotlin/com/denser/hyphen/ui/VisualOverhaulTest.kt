@@ -14,6 +14,7 @@ import com.denser.hyphen.state.HyphenTextState
 import com.denser.hyphen.ui.code.toCodeHighlights
 import com.denser.hyphen.ui.interaction.CodeBlockScope
 import com.denser.hyphen.ui.interaction.hyphenInteractions
+import com.denser.hyphen.ui.internal.VisualTransform
 import com.denser.hyphen.ui.internal.endSlotMaxWidth
 import com.denser.hyphen.ui.internal.processMarkdownInput
 import com.denser.hyphen.ui.style.CodeChipStyle
@@ -43,6 +44,7 @@ class VisualOverhaulTest {
         assertEquals(Color.Gray.copy(alpha = 0.08f), light.blockquote.backgroundColor)
         assertEquals(Color.Gray.copy(alpha = 0.4f), light.blockquote.barColor)
         assertTrue(light.code.showCopyButton)
+        assertEquals('•', light.lists.bullet.marker)
 
         val custom = HyphenStyleConfig.dark {
             code = code.copy(
@@ -337,5 +339,22 @@ class VisualOverhaulTest {
 
         assertEquals(Color.Unspecified, HyphenStyleConfig.light().code.chipStyle.backgroundColor)
         assertNull(HyphenStyleConfig.light().code.highlighter)
+    }
+
+    @Test
+    fun `bulletMarker swaps dash and star 1-to-1 including indented items and ignores dot and checkboxes`() {
+        val state = HyphenTextState("- one\n  * two\n• three\n- [ ] task")
+        val edits = VisualTransform.buildEdits(state.text, state.spans, bulletMarker = '•')
+        val bulletEdits = edits.filter { it.replacement == "•" }
+
+        assertEquals(2, bulletEdits.size)
+        assertEquals(0..1, bulletEdits[0].start..bulletEdits[0].end)
+        assertEquals(8..9, bulletEdits[1].start..bulletEdits[1].end)
+
+        val index = VisualTransform.VisualOffsetIndex(edits)
+        for (offset in 0..state.text.indexOf("- [ ]")) {
+            assertEquals(offset, index.toVisual(offset), "Offset drift at $offset")
+        }
+        assertEquals("• one\n  • two\n• three\n  task", VisualTransform.plainCopiedText(state.text, state.spans, 0, state.text.length, bulletMarker = '•'))
     }
 }

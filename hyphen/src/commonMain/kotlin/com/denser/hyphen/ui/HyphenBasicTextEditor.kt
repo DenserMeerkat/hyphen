@@ -132,7 +132,7 @@ fun HyphenBasicTextEditor(
     onMarkdownChange: ((String) -> Unit)? = null,
 ) {
     val rawClipboard = LocalClipboard.current
-    val customClipboard = rememberMarkdownClipboard(state, clipboardLabel)
+    val customClipboard = rememberMarkdownClipboard(state, clipboardLabel, styleConfig.lists.bullet.marker)
     val effectiveLayoutDirection = layoutDirection ?: LocalLayoutDirection.current
     val uriHandler = LocalUriHandler.current
     val coroutineScope = rememberCoroutineScope()
@@ -199,6 +199,7 @@ fun HyphenBasicTextEditor(
                     isPrimaryModifierPressed = isPrimaryModifierPressed,
                     interactions = interactions,
                     codeStyle = styleConfig.code,
+                    checkboxStyle = styleConfig.lists.checkbox,
                     triggerPopup = triggerPopup,
                     showDefaultSuggestionsPopup = showDefaultSuggestionsPopup,
                     textStyle = effectiveTextStyle,

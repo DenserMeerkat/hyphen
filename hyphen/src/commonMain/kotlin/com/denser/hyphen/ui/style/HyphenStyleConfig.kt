@@ -2,6 +2,7 @@ package com.denser.hyphen.ui.style
 
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CheckboxColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
@@ -43,20 +44,49 @@ data class PillStyle(
 )
 
 /**
- * Visual style applied to the prefix marker and content text of a list item.
+ * Visual style for unordered (bullet) list items.
  *
- * Used for [ListStyles.bullet] and [ListStyles.ordered].
- * Checkboxes do not use this type — see [ListStyles.checkboxChecked] and [ListStyles.checkboxUnchecked].
- *
- * @property prefixStyle [SpanStyle] applied to the marker (e.g. `- `, `1. `).
- *   Defaults to `null` (inherits the editor's base text style).
+ * @property prefixStyle [SpanStyle] applied to the marker (e.g. `- ` or `• `).
  * @property contentStyle [SpanStyle] applied to the text after the marker.
- *   Defaults to `null` (inherits the editor's base text style).
+ * @property marker Optional 1:1 visual replacement character for `-` / `*`. Defaults to `'•'`;
+ *   pass `null` to display raw `-` / `*`. Stored Markdown remains standard `- ` / `* `. Avoid lone UTF-16 surrogates.
  */
 @Immutable
-data class ListItemStyle(
+data class BulletListStyle(
     val prefixStyle: SpanStyle? = null,
     val contentStyle: SpanStyle? = null,
+    val marker: Char? = '•',
+)
+
+/**
+ * Visual style for ordered (numbered) list items.
+ *
+ * @property prefixStyle [SpanStyle] applied to the marker (e.g. `1. `).
+ * @property contentStyle [SpanStyle] applied to the text after the marker.
+ */
+@Immutable
+data class OrderedListStyle(
+    val prefixStyle: SpanStyle? = null,
+    val contentStyle: SpanStyle? = null,
+)
+
+/**
+ * Visual configuration for task list checkboxes and their label text.
+ *
+ * @property checkedText Label text style for checked items, or `null` to leave unstyled.
+ * @property uncheckedText Label text style for unchecked items, or `null` to leave unstyled.
+ * @property colors Optional Material 3 [CheckboxColors] override for the default checkbox widget.
+ * @property scale Scale multiplier applied to the checkbox widget relative to the editor font size.
+ * @property content Optional custom composable replacing the default Material 3 checkbox inside
+ *   the scroll-safe tap target.
+ */
+@Immutable
+data class CheckboxStyle(
+    val checkedText: SpanStyle? = SpanStyle(textDecoration = TextDecoration.LineThrough),
+    val uncheckedText: SpanStyle? = null,
+    val colors: CheckboxColors? = null,
+    val scale: Float = 0.85f,
+    val content: (@Composable (checked: Boolean, enabled: Boolean) -> Unit)? = null,
 )
 
 /**
@@ -172,20 +202,15 @@ data class BlockquoteStyle(
 /**
  * Visual configuration for bullet lists, ordered lists, and checklists.
  *
- * Checkboxes render as native Material 3 widgets overlaid at the line start with scroll-safe
- * tap handling; [checkboxChecked] and [checkboxUnchecked] style only their **label text**.
- *
- * @property bullet Prefix/content styling for bullet list items.
+ * @property bullet Styling and optional visual marker override for unordered list items.
  * @property ordered Prefix/content styling for ordered list items.
- * @property checkboxChecked Label text style for checked items, or `null` to leave unstyled.
- * @property checkboxUnchecked Label text style for unchecked items, or `null` to leave unstyled.
+ * @property checkbox Widget and label styling for task list checkboxes.
  */
 @Immutable
 data class ListStyles(
-    val bullet: ListItemStyle = ListItemStyle(),
-    val ordered: ListItemStyle = ListItemStyle(),
-    val checkboxChecked: SpanStyle? = SpanStyle(textDecoration = TextDecoration.LineThrough),
-    val checkboxUnchecked: SpanStyle? = null,
+    val bullet: BulletListStyle = BulletListStyle(),
+    val ordered: OrderedListStyle = OrderedListStyle(),
+    val checkbox: CheckboxStyle = CheckboxStyle(),
 )
 
 /** Built-in stroke patterns for horizontal rules configured via [DividerStyle]. */
@@ -360,7 +385,9 @@ data class HyphenStyleConfig(
                     backgroundColor = colors.blockquoteBackground,
                 ),
                 lists = ListStyles(
-                    checkboxChecked = SpanStyle(color = colors.strikethrough, textDecoration = TextDecoration.LineThrough),
+                    checkbox = CheckboxStyle(
+                        checkedText = SpanStyle(color = colors.strikethrough, textDecoration = TextDecoration.LineThrough),
+                    ),
                 ),
                 divider = DividerStyle(color = colors.divider, revealedTextColor = colors.marker),
                 link = SpanStyle(color = colors.link, textDecoration = TextDecoration.Underline),

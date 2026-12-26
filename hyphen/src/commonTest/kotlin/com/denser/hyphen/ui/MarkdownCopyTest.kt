@@ -15,7 +15,8 @@ class MarkdownCopyTest {
         clip: String?,
         selection: TextRange = TextRange(0, state.text.length),
         lastWrite: String? = null,
-    ): String? = markdownForCopiedClip(clip, lastWrite, state.text, state.spans, selection)
+        bulletMarker: Char? = null,
+    ): String? = markdownForCopiedClip(clip, lastWrite, state.text, state.spans, selection, bulletMarker)
 
     @Test
     fun `copied formatted selection is rewritten to markdown`() {
@@ -69,5 +70,18 @@ class MarkdownCopyTest {
 
         val spaced = HyphenTextState("**a b**")
         assertEquals("**a b**", rewrite(spaced, "a b"))
+    }
+
+    @Test
+    fun `bulletMarker matches visual dot copy back to markdown without matching literal dots`() {
+        val bullets = HyphenTextState("- one\n  * two")
+        assertEquals(
+            "• one\n  • two",
+            copiedPlainText(bullets.text, bullets.spans, 0, bullets.text.length, bulletMarker = '•'),
+        )
+        assertEquals("- one\n  * two", rewrite(bullets, "• one\n  • two", bulletMarker = '•'))
+
+        val literal = HyphenTextState("plain • text")
+        assertNull(rewrite(literal, "plain • text", bulletMarker = '•'))
     }
 }

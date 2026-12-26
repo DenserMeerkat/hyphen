@@ -24,6 +24,7 @@ internal actual suspend fun writePlainTextClipboard(
 internal actual fun rememberMarkdownClipboard(
     state: HyphenTextState,
     clipboardLabel: String,
+    bulletMarker: Char?,
 ): Clipboard {
     val snapshot = rememberCopiedSelectionSnapshot(state, clearOnCollapse = true)
 

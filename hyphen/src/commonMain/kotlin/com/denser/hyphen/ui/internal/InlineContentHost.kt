@@ -42,6 +42,7 @@ import com.denser.hyphen.ui.interaction.HyphenSpanScope
 import com.denser.hyphen.ui.interaction.SpanAnchor
 import com.denser.hyphen.ui.interaction.createSpanScope
 import com.denser.hyphen.ui.link.LinkDropdown
+import com.denser.hyphen.ui.style.CheckboxStyle
 import com.denser.hyphen.ui.style.CodeStyles
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -58,6 +59,7 @@ internal fun InlineContentHost(
     isPrimaryModifierPressed: Boolean,
     interactions: HyphenInteractions,
     codeStyle: CodeStyles,
+    checkboxStyle: CheckboxStyle,
     triggerPopup: @Composable (TriggerState) -> Unit,
     showDefaultSuggestionsPopup: Boolean,
     textStyle: TextStyle,
@@ -372,7 +374,14 @@ internal fun InlineContentHost(
         val checkboxPlaceables = checkboxSpans.flatMap { span ->
             val key = "cb_${span.start}_${span.style.hashCode()}"
             subcompose(key) {
-                InlineCheckbox(span.style, span.start, state, textStyle, interactive = enabled && !readOnly)
+                InlineCheckbox(
+                    style = span.style,
+                    startIndex = span.start,
+                    state = state,
+                    textStyle = textStyle,
+                    checkboxStyle = checkboxStyle,
+                    interactive = enabled && !readOnly,
+                )
             }.map { measurable ->
                 Pair(span, measurable.measure(standardConstraints))
             }

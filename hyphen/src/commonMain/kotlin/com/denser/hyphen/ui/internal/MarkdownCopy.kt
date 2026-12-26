@@ -87,6 +87,7 @@ internal fun markdownForCopiedClip(
     text: String,
     spans: List<MarkupStyleRange>,
     selection: TextRange,
+    bulletMarker: Char? = null,
 ): String? {
     val clip = clipText?.toString() ?: return null
     if (clip == lastMarkdownWrite || selection.collapsed || selection.max > text.length) return null
@@ -94,7 +95,7 @@ internal fun markdownForCopiedClip(
     val start = selection.min
     val end = selection.max
     val normalizedClip = clip.filterNot { it == '​' || it == '‎' }.replace(' ', ' ')
-    if (normalizedClip != copiedPlainText(text, spans, start, end)) return null
+    if (normalizedClip != copiedPlainText(text, spans, start, end, bulletMarker)) return null
 
     return MarkdownSerializer.serialize(text, spans, start, end).takeIf { it != clip }
 }
@@ -108,4 +109,5 @@ internal fun copiedPlainText(
     spans: List<MarkupStyleRange>,
     start: Int,
     end: Int,
-): String = VisualTransform.plainCopiedText(text, spans, start, end)
+    bulletMarker: Char? = null,
+): String = VisualTransform.plainCopiedText(text, spans, start, end, bulletMarker)

@@ -3,6 +3,7 @@ package com.denser.hyphen.ui.internal
 import com.denser.hyphen.model.MarkupStyle
 import com.denser.hyphen.model.MarkupStyleRange
 import com.denser.hyphen.model.StyleSets
+import com.denser.hyphen.state.BlockStyleManager
 
 internal data class VisualEdit(
     val start: Int,
@@ -18,13 +19,24 @@ internal data class VisualEdit(
 
 internal object VisualTransform {
 
-    fun buildEdits(text: CharSequence, spans: List<MarkupStyleRange>): List<VisualEdit> {
+    fun buildEdits(
+        text: CharSequence,
+        spans: List<MarkupStyleRange>,
+        bulletMarker: Char? = null,
+    ): List<VisualEdit> {
         val edits = mutableListOf<VisualEdit>()
         if (spans.any { it.start == 0 && it.style in StyleSets.allHeadings }) {
             edits += VisualEdit(0, 0, "\u200B")
         }
         for (span in spans) {
             when (span.style) {
+                is MarkupStyle.BulletList -> if (bulletMarker != null) {
+                    val markerPos = span.start + BlockStyleManager.leadingIndentLength(text, span.start, span.end)
+                    val ch = text.getOrNull(markerPos)
+                    if (ch == '-' || ch == '*') {
+                        edits += VisualEdit(markerPos, markerPos + 1, bulletMarker.toString())
+                    }
+                }
                 is MarkupStyle.CheckboxUnchecked, is MarkupStyle.CheckboxChecked ->
                     edits += VisualEdit(span.start, span.start + 6, "  ")
                 is MarkupStyle.Blockquote -> {
@@ -100,8 +112,12 @@ internal object VisualTransform {
         }
     }
 
-    fun buildIndex(text: CharSequence, spans: List<MarkupStyleRange>): VisualOffsetIndex =
-        VisualOffsetIndex(buildEdits(text, spans))
+    fun buildIndex(
+        text: CharSequence,
+        spans: List<MarkupStyleRange>,
+        bulletMarker: Char? = null,
+    ): VisualOffsetIndex =
+        VisualOffsetIndex(buildEdits(text, spans, bulletMarker))
 
     fun toVisual(originalOffset: Int, edits: List<VisualEdit>): Int {
         var visualOffset = originalOffset
@@ -139,8 +155,9 @@ internal object VisualTransform {
         spans: List<MarkupStyleRange>,
         start: Int,
         end: Int,
+        bulletMarker: Char? = null,
     ): String {
-        val edits = buildEdits(text, spans).filterNot { it.isZeroWidthInsert }
+        val edits = buildEdits(text, spans, bulletMarker).filterNot { it.isZeroWidthInsert }
         val builder = StringBuilder(end - start)
         var index = start
         for (edit in edits) {

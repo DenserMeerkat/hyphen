@@ -284,4 +284,5 @@ internal fun processMarkdownInput(
 internal expect fun rememberMarkdownClipboard(
     state: HyphenTextState,
     clipboardLabel: String,
+    bulletMarker: Char? = null,
 ): Clipboard

@@ -266,6 +266,32 @@ fun StyleConfigPanel(
                     )
                 }
 
+                // ── Lists & Checkboxes ────────────────────────────────────
+                ConfigSection("Lists") {
+                    val markers: List<Pair<String, Char?>> = listOf(
+                        "•" to '•',
+                        "◦" to '◦',
+                        "▪" to '▪',
+                        "–" to '–',
+                        "-" to null,
+                    )
+                    Text(
+                        text = "Bullet marker",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        markers.forEachIndexed { i, (label, marker) ->
+                            SegmentedButton(
+                                selected = state.bulletMarker == marker,
+                                onClick = { state.bulletMarker = marker },
+                                shape = SegmentedButtonDefaults.itemShape(i, markers.size),
+                                label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+                            )
+                        }
+                    }
+                }
+
                 // ── Checkboxes ────────────────────────────────────────────
                 ConfigSection("Checkboxes") {
                     ToggleRow("Strike checked items", state.checkedStrikethrough) {
@@ -274,6 +300,15 @@ fun StyleConfigPanel(
                     ToggleRow("Gray out checked items", state.checkedGrayOut) {
                         state.checkedGrayOut = it
                     }
+                    ToggleRow("Custom checkbox style", state.useCustomCheckbox) {
+                        state.useCustomCheckbox = it
+                    }
+                    SliderRow(
+                        label = "Scale",
+                        value = state.checkboxScale,
+                        min = 0.6f, max = 1.3f,
+                        format = { "${(it * 100).roundToInt()}%" },
+                    ) { state.checkboxScale = it }
                 }
 
                 // ── Divider ───────────────────────────────────────────────

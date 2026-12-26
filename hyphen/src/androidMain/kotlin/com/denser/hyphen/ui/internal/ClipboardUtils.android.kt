@@ -25,11 +25,12 @@ internal actual suspend fun writePlainTextClipboard(
 internal actual fun rememberMarkdownClipboard(
     state: HyphenTextState,
     clipboardLabel: String,
+    bulletMarker: Char?,
 ): Clipboard {
     val context = LocalContext.current
     val snapshot = rememberCopiedSelectionSnapshot(state, clearOnCollapse = false)
 
-    DisposableEffect(state, clipboardLabel, snapshot) {
+    DisposableEffect(state, clipboardLabel, snapshot, bulletMarker) {
         val clipboardManager = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         var lastMarkdownWrite: String? = null
 
@@ -42,6 +43,7 @@ internal actual fun rememberMarkdownClipboard(
                 text = snapshot.text,
                 spans = snapshot.spans,
                 selection = snapshot.selection,
+                bulletMarker = bulletMarker,
             ) ?: return@OnPrimaryClipChangedListener
 
             lastMarkdownWrite = markdown

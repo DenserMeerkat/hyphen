@@ -61,7 +61,7 @@ internal class HyphenOutputTransformation(
         val activeHighlightKeys = if (!singleLine && highlighter != null) HashSet<HighlightCacheKey>() else null
 
         val sourceText = state.textFieldState.text.toString()
-        val visualEdits = VisualTransform.buildEdits(sourceText, spans)
+        val visualEdits = VisualTransform.buildEdits(sourceText, spans, cfg.lists.bullet.marker)
         val visualIndex = VisualTransform.VisualOffsetIndex(visualEdits)
         applyVisualEdits(visualEdits)
 
@@ -176,7 +176,7 @@ internal class HyphenOutputTransformation(
                 is MarkupStyle.CheckboxUnchecked, is MarkupStyle.CheckboxChecked -> {
                     val slotEnd = (visualStart + 2).coerceAtMost(visualEnd)
                     addStyle(SpanStyle(letterSpacing = 0.8.em), visualStart, slotEnd)
-                    val labelStyle = if (style is MarkupStyle.CheckboxChecked) cfg.lists.checkboxChecked else cfg.lists.checkboxUnchecked
+                    val labelStyle = if (style is MarkupStyle.CheckboxChecked) cfg.lists.checkbox.checkedText else cfg.lists.checkbox.uncheckedText
                     labelStyle?.let { addStyle(it, slotEnd, visualEnd) }
                 }
 

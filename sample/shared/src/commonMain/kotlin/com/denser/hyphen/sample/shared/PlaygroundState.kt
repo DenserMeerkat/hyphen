@@ -1,8 +1,16 @@
 package com.denser.hyphen.sample.shared
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontStyle
@@ -114,6 +122,9 @@ class PlaygroundState {
     var tagMentionColor by mutableStateOf(Color(0xFF16A34A))
     var varMentionColor by mutableStateOf(Color(0xFF9333EA))
 
+    var bulletMarker by mutableStateOf<Char?>('•')
+    var checkboxScale by mutableStateOf(0.85f)
+    var useCustomCheckbox by mutableStateOf(false)
     var checkedStrikethrough by mutableStateOf(true)
     var checkedGrayOut by mutableStateOf(true)
 
@@ -193,9 +204,32 @@ class PlaygroundState {
             horizontalInset = dividerInset.dp,
         )
         lists = lists.copy(
-            checkboxChecked = SpanStyle(
-                textDecoration = if (checkedStrikethrough) TextDecoration.LineThrough else TextDecoration.None,
-                color = if (checkedGrayOut) inline.strikethrough.color else Color.Unspecified,
+            bullet = lists.bullet.copy(marker = bulletMarker),
+            checkbox = lists.checkbox.copy(
+                checkedText = SpanStyle(
+                    textDecoration = if (checkedStrikethrough) TextDecoration.LineThrough else TextDecoration.None,
+                    color = if (checkedGrayOut) inline.strikethrough.color else Color.Unspecified,
+                ),
+                scale = checkboxScale,
+                content = if (useCustomCheckbox) {
+                    { checked, enabled ->
+                        val accent = if (enabled) linkColor else Color.Gray
+                        Box(
+                            modifier = Modifier
+                                .size(20.dp)
+                                .background(
+                                    color = if (checked) accent else Color.Transparent,
+                                    shape = CircleShape,
+                                )
+                                .border(width = 1.5.dp, color = accent, shape = CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (checked) {
+                                Text("✓", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                } else null,
             ),
         )
         }
@@ -236,6 +270,9 @@ class PlaygroundState {
         userMentionColor = Color(0xFF2563EB)
         tagMentionColor = Color(0xFF16A34A)
         varMentionColor = Color(0xFF9333EA)
+        bulletMarker = '•'
+        checkboxScale = 0.85f
+        useCustomCheckbox = false
         checkedStrikethrough = true
         checkedGrayOut = true
         dividerLineStyle = DividerLineStyle.Solid
