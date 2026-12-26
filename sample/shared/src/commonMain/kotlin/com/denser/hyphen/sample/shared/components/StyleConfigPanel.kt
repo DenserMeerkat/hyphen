@@ -15,26 +15,40 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.denser.hyphen.sample.shared.PlaygroundState
+import com.denser.hyphen.sample.shared.SampleHighlightTheme
 import com.denser.hyphen.sample.shared.VerticalScrollbarSlot
+import com.denser.hyphen.ui.style.DividerLineStyle
 import kotlin.math.roundToInt
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Style Config Panel
 // ─────────────────────────────────────────────────────────────────────────────
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StyleConfigPanel(
     state: PlaygroundState,
@@ -65,6 +79,10 @@ fun StyleConfigPanel(
                         HslColorPicker(state.boldColor, { state.boldColor = it }, "Bold color")
                     }
 
+                    ToggleRow("Rounded pills", state.usePillBackgrounds) {
+                        state.usePillBackgrounds = it
+                    }
+
                     HslColorPicker(
                         color = state.highlightColor,
                         onColorChange = { state.highlightColor = it },
@@ -78,20 +96,77 @@ fun StyleConfigPanel(
                         onValueChange = { state.highlightAlpha = it },
                     )
 
-                    SliderRow(
-                        label = "Code bg alpha",
-                        value = state.inlineCodeBgAlpha,
-                        min = 0f, max = 0.5f,
-                        format = { "${(it * 100).roundToInt()}%" },
-                        onValueChange = { state.inlineCodeBgAlpha = it },
-                    )
-
                     HslColorPicker(
                         color = state.linkColor,
                         onColorChange = { state.linkColor = it },
                         label = "Link color",
                     )
                     ToggleRow("Link underline", state.linkUnderline) { state.linkUnderline = it }
+                }
+
+                // ── Code ──────────────────────────────────────────────────
+                ConfigSection("Code") {
+                    ToggleRow("Language picker", state.showCodeLanguagePicker) {
+                        state.showCodeLanguagePicker = it
+                    }
+                    ToggleRow("Copy button", state.showCodeCopyButton) {
+                        state.showCodeCopyButton = it
+                    }
+                    ToggleRow("Syntax highlighting", state.useSyntaxHighlighting) {
+                        state.useSyntaxHighlighting = it
+                    }
+                    if (state.useSyntaxHighlighting) {
+                        var themeMenuExpanded by remember { mutableStateOf(false) }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Highlight theme",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Box {
+                                Surface(
+                                    onClick = { themeMenuExpanded = true },
+                                    shape = MaterialTheme.shapes.small,
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                ) {
+                                    Text(
+                                        text = "${state.highlightTheme.name} ▾",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = themeMenuExpanded,
+                                    onDismissRequest = { themeMenuExpanded = false },
+                                ) {
+                                    SampleHighlightTheme.entries.forEach { theme ->
+                                        DropdownMenuItem(
+                                            text = { Text(theme.name) },
+                                            onClick = {
+                                                state.highlightTheme = theme
+                                                themeMenuExpanded = false
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    ToggleRow("Show line count in footer", state.showCodeLineCountFooter) {
+                        state.showCodeLineCountFooter = it
+                    }
+                    SliderRow(
+                        label = "Code bg alpha",
+                        value = state.codeBgAlpha,
+                        min = 0f, max = 0.5f,
+                        format = { "${(it * 100).roundToInt()}%" },
+                        onValueChange = { state.codeBgAlpha = it },
+                    )
                 }
 
                 // ── Headings ──────────────────────────────────────────────
@@ -130,43 +205,50 @@ fun StyleConfigPanel(
                             label = "Text color",
                         )
                     }
-                    HslColorPicker(
-                        color = state.blockquoteBgColor,
-                        onColorChange = { state.blockquoteBgColor = it },
-                        label = "Background color",
-                    )
-                    SliderRow(
-                        label = "Bg alpha",
-                        value = state.blockquoteBgAlpha, min = 0f, max = 1f,
-                        format = { "${(it * 100).roundToInt()}%" },
-                    ) { state.blockquoteBgAlpha = it }
+                    ToggleRow("Shaded background", state.useBlockquoteBackground) {
+                        state.useBlockquoteBackground = it
+                    }
+                    if (state.useBlockquoteBackground) {
+                        HslColorPicker(
+                            color = state.blockquoteBgColor,
+                            onColorChange = { state.blockquoteBgColor = it },
+                            label = "Background color",
+                        )
+                        SliderRow(
+                            label = "Bg alpha",
+                            value = state.blockquoteBgAlpha, min = 0f, max = 1f,
+                            format = { "${(it * 100).roundToInt()}%" },
+                        ) { state.blockquoteBgAlpha = it }
+                        SliderRow(
+                            label = "Corner radius",
+                            value = state.blockquoteCornerRadius, min = 0f, max = 16f,
+                            format = { "${it.roundToInt()}dp" },
+                        ) { state.blockquoteCornerRadius = it }
+                    }
 
                     HslColorPicker(
                         color = state.blockquoteBorderColor,
                         onColorChange = { state.blockquoteBorderColor = it },
-                        label = "Border color",
+                        label = "Bar color",
                     )
                     SliderRow(
-                        label = "Border alpha",
+                        label = "Bar alpha",
                         value = state.blockquoteBorderAlpha, min = 0f, max = 1f,
                         format = { "${(it * 100).roundToInt()}%" },
                     ) { state.blockquoteBorderAlpha = it }
 
                     SliderRow(
-                        label = "Border width",
+                        label = "Bar width",
                         value = state.blockquoteBorderWidth, min = 1f, max = 12f,
                         format = { "${it.roundToInt()}dp" },
                     ) { state.blockquoteBorderWidth = it }
-
-                    SliderRow(
-                        label = "Corner radius",
-                        value = state.blockquoteCornerRadius, min = 0f, max = 16f,
-                        format = { "${it.roundToInt()}dp" },
-                    ) { state.blockquoteCornerRadius = it }
                 }
 
                 // ── Mentions ──────────────────────────────────────────────
                 ConfigSection("Mentions") {
+                    ToggleRow("Mention pills", state.useMentionPills) {
+                        state.useMentionPills = it
+                    }
                     HslColorPicker(
                         color = state.userMentionColor,
                         onColorChange = { state.userMentionColor = it },
@@ -192,6 +274,33 @@ fun StyleConfigPanel(
                     ToggleRow("Gray out checked items", state.checkedGrayOut) {
                         state.checkedGrayOut = it
                     }
+                }
+
+                // ── Divider ───────────────────────────────────────────────
+                ConfigSection("Divider") {
+                    val lineStyles = DividerLineStyle.entries
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        lineStyles.forEachIndexed { i, style ->
+                            SegmentedButton(
+                                selected = state.dividerLineStyle == style,
+                                onClick = { state.dividerLineStyle = style },
+                                shape = SegmentedButtonDefaults.itemShape(i, lineStyles.size),
+                                label = { Text(style.name, style = MaterialTheme.typography.labelSmall) },
+                            )
+                        }
+                    }
+                    SliderRow(
+                        label = "Thickness",
+                        value = state.dividerThickness,
+                        min = 1f, max = 8f,
+                        format = { "${it.roundToInt()}dp" },
+                    ) { state.dividerThickness = it }
+                    SliderRow(
+                        label = "Horizontal inset",
+                        value = state.dividerInset,
+                        min = 0f, max = 64f,
+                        format = { "${it.roundToInt()}dp" },
+                    ) { state.dividerInset = it }
                 }
 
                 // ── Reset ─────────────────────────────────────────────────

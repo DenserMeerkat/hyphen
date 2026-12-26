@@ -13,10 +13,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.text.TextRange
+import com.denser.hyphen.markdown.CodeFenceUtils
 import com.denser.hyphen.markdown.MarkdownProcessor
 import com.denser.hyphen.markdown.MarkdownSerializer
 import com.denser.hyphen.model.MarkupStyle
 import com.denser.hyphen.model.MarkupStyleRange
+import com.denser.hyphen.model.SpanInputDevice
+import com.denser.hyphen.model.SpanInteractionRequest
+import com.denser.hyphen.model.SpanTrigger
 import com.denser.hyphen.model.StyleSets
 import com.denser.hyphen.model.TriggerConfig
 import com.denser.hyphen.model.TriggerState
@@ -80,7 +84,11 @@ class HyphenTextState(
     val textFieldState = TextFieldState()
 
     /** The current plain text content of the editor, with all Markdown syntax stripped. */
-    val text: String get() = textFieldState.text.toString().replace('\u00A0', ' ')
+    val text: String
+        get() {
+            val raw = textFieldState.text.toString()
+            return if (raw.indexOf('\u00A0') == -1) raw else raw.replace('\u00A0', ' ')
+        }
 
     /** The current cursor position or selected range within [text]. */
     val selection: TextRange get() = textFieldState.selection
@@ -122,6 +130,10 @@ class HyphenTextState(
      * The link span currently being edited in a dialog.
      */
     var activeLinkForEditing by mutableStateOf<MarkupStyleRange?>(null)
+        private set
+
+    var activeSpanInteraction by mutableStateOf<SpanInteractionRequest?>(null)
+        private set
 
     /**
      * Configuration for triggers like @, #, etc.
@@ -261,13 +273,24 @@ class HyphenTextState(
      * @param id The unique identifier for the mention (e.g. "123").
      */
     fun insertMention(display: String, scheme: String, id: String) {
+        saveSnapshot(force = true)
         val (selStart, selEnd) = resolvedSelection()
-        val markdown = "[$display]($scheme:$id)"
-        
+
         textFieldState.edit {
-            replace(selStart, selEnd, markdown)
-            this.selection = androidx.compose.ui.text.TextRange(selStart + markdown.length)
+            replace(selStart, selEnd, display)
+            this.selection = TextRange(selStart + display.length)
         }
+
+        val withoutDeleted = SpanManager.spliceRange(_spans, selStart, selEnd, display.length)
+        val mentionSpan = MarkupStyleRange(
+            style = MarkupStyle.Mention(id = id, display = display, scheme = scheme),
+            start = selStart,
+            end = selStart + display.length
+        )
+        replaceSpans(SpanManager.consolidateSpans(withoutDeleted + mentionSpan))
+        updateActiveTrigger(null)
+        clearPendingOverrides()
+        selectionManager.clear()
     }
 
     /**
@@ -285,14 +308,15 @@ class HyphenTextState(
         }
 
     init {
-        val markdownResult = MarkdownProcessor.process(initialText, 0, triggerConfigs)
+        val normalizedInitial = normalizeLineEndings(initialText)
+        val markdownResult = MarkdownProcessor.process(normalizedInitial, 0, triggerConfigs)
         if (markdownResult != null) {
             textFieldState.edit {
                 replace(0, length, markdownResult.cleanText)
             }
             _spans.addAll(SpanManager.consolidateSpans(markdownResult.newSpans))
         } else {
-            textFieldState.setTextAndPlaceCursorAtEnd(initialText)
+            textFieldState.setTextAndPlaceCursorAtEnd(normalizedInitial)
         }
     }
 
@@ -452,11 +476,28 @@ class HyphenTextState(
             }
         }
 
+        if (cleanedText.indexOf('\r') != -1) {
+            cleanedText = normalizeLineEndings(cleanedText)
+            modified = true
+        }
+
         if (modified) {
             val savedSelection = buffer.selection
             buffer.replace(0, buffer.length, cleanedText)
-            buffer.selection = savedSelection
+            buffer.selection = savedSelection.let { sel ->
+                TextRange(
+                    sel.start.coerceIn(0, cleanedText.length),
+                    sel.end.coerceIn(0, cleanedText.length)
+                )
+            }
             newText = cleanedText
+            rawLengthDifference = newText.length - previousText.length
+            cursorPosition = buffer.selection.start
+            changeOrigin = SpanManager.resolveChangeOrigin(
+                cursorPosition,
+                rawLengthDifference,
+                previousText.length
+            )
         }
 
         val mentionSpans = _spans.filter { it.style is MarkupStyle.Mention && it.style.id.isNotEmpty() }
@@ -496,12 +537,38 @@ class HyphenTextState(
         }
 
         val isPasting = rawLengthDifference > 1 || rawLengthDifference < -1
-        val isWordBoundary =
-            newText.lastOrNull()?.let { it.isWhitespace() || it == '\u00A0' } == true || newText.lastOrNull() == '\n'
+        val isWordBoundary = isNewlineInsertion || when {
+            rawLengthDifference > 0 -> {
+                val editStart = (cursorPosition - rawLengthDifference).coerceAtLeast(0)
+                val editEnd = cursorPosition.coerceIn(editStart, newText.length)
+                (editStart until editEnd).any { newText[it].isWhitespace() || newText[it] == '\u00A0' }
+            }
+            rawLengthDifference < 0 -> {
+                val deleteEnd = (changeOrigin - rawLengthDifference).coerceAtMost(previousText.length)
+                (changeOrigin until deleteEnd).any {
+                    val ch = previousText[it]
+                    ch.isWhitespace() || ch == '\u00A0' || ch == '\n'
+                }
+            }
+            else -> newText.getOrNull(cursorPosition - 1)?.let {
+                it.isWhitespace() || it == '\u00A0' || it == '\n'
+            } == true
+        }
 
         saveSnapshot(force = !canUndo || isPasting || isWordBoundary)
 
-        val deletedNewlines = previousText.count { it == '\n' } > newText.count { it == '\n' }
+        val deletedNewlines = when {
+            !selection.collapsed -> {
+                val selStart = minOf(selection.start, selection.end).coerceIn(0, previousText.length)
+                val selEnd = maxOf(selection.start, selection.end).coerceIn(selStart, previousText.length)
+                (selStart until selEnd).any { previousText[it] == '\n' }
+            }
+            rawLengthDifference < 0 -> {
+                val deleteEnd = (changeOrigin - rawLengthDifference).coerceAtMost(previousText.length)
+                (changeOrigin until deleteEnd).any { previousText[it] == '\n' }
+            }
+            else -> false
+        }
 
         updateActiveTrigger(buffer, changeOrigin, rawLengthDifference)
 
@@ -510,6 +577,37 @@ class HyphenTextState(
             val deleteEnd = changeOrigin - rawLengthDifference
             safeSpans = safeSpans.filterNot { span ->
                 span.start >= changeOrigin && span.end <= deleteEnd
+            }
+        }
+
+        if (!isPasting) {
+            val editEndPrev = if (rawLengthDifference < 0) changeOrigin - rawLengthDifference else changeOrigin
+            val fenceIdx = safeSpans.indexOfFirst { span ->
+                span.style is MarkupStyle.Passthrough &&
+                    span.start <= editEndPrev &&
+                    span.end >= changeOrigin &&
+                    SmartParseRange.isEditStrictlyInsideCodeFenceBody(
+                        span = span,
+                        previousText = previousText,
+                        newText = newText,
+                        changeOrigin = changeOrigin,
+                        rawLengthDifference = rawLengthDifference,
+                        isNewlineInsertion = isNewlineInsertion,
+                        deletedNewlines = deletedNewlines,
+                    )
+            }
+            if (fenceIdx != -1) {
+                val fence = safeSpans[fenceIdx]
+                val shifted = SpanManager.shiftSpans(safeSpans, changeOrigin, rawLengthDifference)
+                val updatedFenceEnd = fence.end + rawLengthDifference
+                val updatedRaw = newText.substring(fence.start, updatedFenceEnd.coerceIn(fence.start, newText.length))
+                val updatedSpans = shifted.map { span ->
+                    if (span.style is MarkupStyle.Passthrough && span.start == fence.start) {
+                        span.copy(style = MarkupStyle.Passthrough(updatedRaw), end = updatedFenceEnd)
+                    } else span
+                }
+                replaceSpans(updatedSpans)
+                return
             }
         }
 
@@ -530,16 +628,17 @@ class HyphenTextState(
             hasStyleAtCursor && (style !in StyleSets.allHeadings || pendingOverrides[style] == true)
         }
 
-        val parseRange: IntRange? = if (!isPasting && triggerConfigs.isEmpty()) {
-            val lineStart = newText.lastIndexOf('\n', (changeOrigin - 1).coerceAtLeast(0))
-                .let { if (it == -1) 0 else it + 1 }
-            val lineEnd = newText.indexOf('\n', cursorPosition)
-                .let { if (it == -1) newText.length else it }
-            val safeLineEnd = maxOf(lineStart, lineEnd)
-            lineStart until safeLineEnd
-        } else {
-            null
-        }
+        val parseRange: IntRange? = SmartParseRange.compute(
+            previousText = previousText,
+            newText = newText,
+            changeOrigin = changeOrigin,
+            cursorPosition = cursorPosition,
+            rawLengthDifference = rawLengthDifference,
+            isPasting = isPasting,
+            isNewlineInsertion = isNewlineInsertion,
+            deletedNewlines = deletedNewlines,
+            safeSpans = safeSpans,
+        )
 
         val otherLineBlockSpans = parseRange?.let { range ->
             val rangeEnd = if (range.isEmpty()) range.first else range.last + 1
@@ -556,26 +655,42 @@ class HyphenTextState(
                 if (parseRange.isEmpty()) parseRange.first else parseRange.last + 1
             } else 0
 
-            val baseSpansForMerge: List<MarkupStyleRange> = if (parseRange != null) {
-                safeSpans.filter { span ->
-                    span.end <= parseRange.first || span.start >= rangeEnd
-                }
-            } else {
-                safeSpans
+            val baseSpansForMerge: List<MarkupStyleRange> = safeSpans.filterNot { span ->
+                BlockStyleManager.isBlockStyle(span.style) ||
+                    (span.style is MarkupStyle.Passthrough &&
+                        (parseRange == null || (span.end > parseRange.first && span.start < rangeEnd)))
             }
 
-            val cleanLengthDifference = markdownResult.cleanText.length - previousText.length
-
-            var baseSpans = SpanManager.shiftSpans(baseSpansForMerge, changeOrigin, cleanLengthDifference)
-
-            if (cleanLengthDifference > 0) {
-                val insertEnd = changeOrigin + cleanLengthDifference
-                baseSpans = SpanManager.applyTypingOverrides(
-                    baseSpans,
+            var shiftedToNewText = SpanManager.shiftSpans(baseSpansForMerge, changeOrigin, rawLengthDifference)
+            if (rawLengthDifference > 0) {
+                val insertEnd = changeOrigin + rawLengthDifference
+                shiftedToNewText = SpanManager.applyTypingOverrides(
+                    shiftedToNewText,
                     activeInlineStyles,
                     changeOrigin,
-                    insertEnd
+                    insertEnd,
                 )
+            }
+
+            var baseSpans = if (markdownResult.rawDeletions.isNotEmpty()) {
+                val deletionMapper = MarkdownProcessor.DeletionMapper(markdownResult.rawDeletions)
+                val cleanLen = markdownResult.cleanText.length
+                shiftedToNewText.mapNotNull { span ->
+                    val mappedStart = deletionMapper.map(span.start, cleanLen)
+                    val mappedEnd = deletionMapper.map(span.end, cleanLen)
+                    if (mappedStart < mappedEnd) span.copy(start = mappedStart, end = mappedEnd) else null
+                }
+            } else {
+                val parseDelta = markdownResult.cleanText.length - newText.length
+                val shiftPoint = if (parseRange != null) rangeEnd else changeOrigin
+                SpanManager.shiftSpans(shiftedToNewText, shiftPoint, parseDelta)
+            }
+
+            val suppressingRanges = markdownResult.newSpans.filter {
+                it.style is MarkupStyle.InlineCode || it.style is MarkupStyle.Passthrough
+            }
+            if (suppressingRanges.isNotEmpty()) {
+                baseSpans = SmartParseRange.suppressInlineStylesInRanges(baseSpans, suppressingRanges)
             }
 
             val inlineBaseSpans = baseSpans.filterNot { BlockStyleManager.isBlockStyle(it.style) }
@@ -589,6 +704,7 @@ class HyphenTextState(
             }
 
             var finalSpans: List<MarkupStyleRange>
+            var updatedTriggerState: TriggerState? = null
             activeTrigger?.let { trigger ->
                 val cleanLengthDifference = markdownResult.cleanText.length - newText.length
                 val shiftedStart = if (trigger.startIndex >= changeOrigin) {
@@ -599,26 +715,40 @@ class HyphenTextState(
                 val safeEnd = markdownResult.newCursorPosition.coerceIn(safeStart, markdownResult.cleanText.length)
 
                 val cleanedBaseSpans = inlineBaseSpans.filterNot { it.style is MarkupStyle.Mention && it.style.id.isEmpty() }
-                
-                val triggerSpan = MarkupStyleRange(
-                    style = MarkupStyle.Mention(
-                        display = markdownResult.cleanText.substring(safeStart, safeEnd),
-                        scheme = trigger.config.scheme,
-                        id = ""
-                    ),
-                    start = safeStart,
-                    end = safeEnd
-                )
-                
-                finalSpans = SpanManager.mergeSpans(cleanedBaseSpans, filteredNewSpans + triggerSpan).distinct()
+
+                val parsedMentionAtTrigger = markdownResult.newSpans.any {
+                    it.style is MarkupStyle.Mention && it.start == safeStart
+                }
+
+                if (parsedMentionAtTrigger) {
+                    finalSpans = SpanManager.mergeSpans(cleanedBaseSpans, filteredNewSpans)
+                } else {
+                    val triggerText = markdownResult.cleanText.substring(safeStart, safeEnd)
+                    val triggerSpan = MarkupStyleRange(
+                        style = MarkupStyle.Mention(
+                            display = triggerText,
+                            scheme = trigger.config.scheme,
+                            id = ""
+                        ),
+                        start = safeStart,
+                        end = safeEnd
+                    )
+                    updatedTriggerState = trigger.copy(
+                        startIndex = safeStart,
+                        query = triggerText.removePrefix(trigger.config.trigger)
+                    )
+                    finalSpans = SpanManager.mergeSpans(cleanedBaseSpans, filteredNewSpans + triggerSpan).distinct()
+                }
             } ?: run {
                 val cleanedBaseSpans = inlineBaseSpans.filterNot { it.style is MarkupStyle.Mention && it.style.id.isEmpty() }
                 finalSpans = SpanManager.mergeSpans(cleanedBaseSpans, filteredNewSpans)
             }
 
-            activeTrigger?.let { trigger ->
-                if (markdownResult.newSpans.any { it.style is MarkupStyle.Mention && it.start == trigger.startIndex }) {
-                    activeTrigger = null
+            if (activeTrigger != null) {
+                if (updatedTriggerState != null) {
+                    activeTrigger = updatedTriggerState
+                } else {
+                    updateActiveTrigger(null)
                 }
             }
 
@@ -635,8 +765,6 @@ class HyphenTextState(
                     stylesJustClosed.forEach { put(it, false) }
                 }
             }
-
-            saveSnapshot()
         } else {
             var shifted = SpanManager.shiftSpans(safeSpans, changeOrigin, rawLengthDifference)
             shifted = shifted.filterNot { BlockStyleManager.isBlockStyle(it.style) }
@@ -656,14 +784,16 @@ class HyphenTextState(
             val inlineShifted = updatedSpans.filterNot { BlockStyleManager.isBlockStyle(it.style) }
 
             activeTrigger?.let { trigger ->
+                val safeStart = trigger.startIndex.coerceIn(0, newText.length)
+                val safeEnd = cursorPosition.coerceIn(safeStart, newText.length)
                 val triggerSpan = MarkupStyleRange(
                     style = MarkupStyle.Mention(
-                        display = newText.substring(trigger.startIndex, cursorPosition),
+                        display = newText.substring(safeStart, safeEnd),
                         scheme = trigger.config.scheme,
                         id = ""
                     ),
-                    start = trigger.startIndex,
-                    end = cursorPosition
+                    start = safeStart,
+                    end = safeEnd
                 )
 
                 val cleanedShifted = inlineShifted.filterNot { 
@@ -682,13 +812,13 @@ class HyphenTextState(
             if (span.start < changeOrigin) span else span.copy(start = span.start + lengthChange, end = span.end + lengthChange)
         }
 
+        val bufferStr = buffer.asCharSequence()
         val finalSpans = updatedSpans.mapNotNull { span ->
             val isHeading = span.style in StyleSets.allHeadings
 
             if (isHeading) {
                 if (span.start >= span.end) return@mapNotNull null
 
-                val bufferStr = buffer.asCharSequence()
                 val safeStart = span.start.coerceIn(0, bufferStr.length)
 
                 val lastNewline = bufferStr.lastIndexOf('\n', (safeStart - 1).coerceAtLeast(0))
@@ -733,11 +863,19 @@ class HyphenTextState(
      * @param style The [MarkupStyle] to toggle.
      */
     fun toggleStyle(style: MarkupStyle) {
-        saveSnapshot(force = true)
-
         if (BlockStyleManager.isBlockStyle(style)) {
+            saveSnapshot(force = true)
             applyBlockStyleInternal(style)
         } else {
+            val (selStart, selEnd) = if (style in StyleSets.allHeadings) {
+                BlockStyleManager.lineStartAt(text, selection.start) to
+                    BlockStyleManager.lineEndAt(text, selection.end)
+            } else {
+                resolvedSelection()
+            }
+            if (selStart != selEnd) {
+                saveSnapshot(force = true)
+            }
             applyInlineStyleInternal(style)
         }
 
@@ -751,20 +889,9 @@ class HyphenTextState(
      * If null (default), toggles all checkboxes within the current selection.
      */
     fun toggleCheckbox(index: Int? = null) {
-        saveSnapshot(force = true)
-
+        val snapshotBefore = getCurrentSnapshot()
         val (selStart, selEnd) = if (index != null) index to index else resolvedSelection()
-        val lineStarts = mutableListOf<Int>()
-        
-        var currentIdx = text.lastIndexOf('\n', (selStart - 1).coerceAtLeast(0)) + 1
-        if (currentIdx == -1) currentIdx = 0
-        
-        while (currentIdx <= selEnd) {
-            lineStarts.add(currentIdx)
-            val nextNewline = text.indexOf('\n', currentIdx)
-            if (nextNewline == -1 || nextNewline >= selEnd) break
-            currentIdx = nextNewline + 1
-        }
+        val lineStarts = BlockStyleManager.selectedLineStarts(text, selStart, selEnd, excludeTrailingNewlineBoundary = false)
 
         var anyToggled = false
         textFieldState.edit {
@@ -779,16 +906,8 @@ class HyphenTextState(
         }
 
         if (anyToggled) {
-            val result = MarkdownProcessor.process(text, selStart)
-            val inlineSpans = _spans.filterNot { BlockStyleManager.isBlockStyle(it.style) }
-
-            replaceSpans(
-                if (result != null) {
-                    SpanManager.consolidateSpans(SpanManager.mergeSpans(inlineSpans, result.newSpans))
-                } else {
-                    SpanManager.consolidateSpans(inlineSpans)
-                }
-            )
+            historyManager.saveSnapshot(snapshotBefore, force = true)
+            mergeBlockSpansFromMarkdown(_spans.toList(), selStart)
         }
         selectionManager.clear()
     }
@@ -820,16 +939,10 @@ class HyphenTextState(
         saveSnapshot(force = true)
 
         val updatedSpans = _spans.flatMap { span ->
-            when {
-                span.end <= selStart || span.start >= selEnd -> listOf(span)
-                span.start >= selStart && span.end <= selEnd -> emptyList()
-                span.start < selStart && span.end > selEnd -> listOf(
-                    span.copy(end = selStart),
-                    span.copy(start = selEnd),
-                )
-                span.start < selStart -> listOf(span.copy(end = selStart))
-                else -> listOf(span.copy(start = selEnd))
-            }
+            val preserve = BlockStyleManager.isBlockStyle(span.style) ||
+                span.style is MarkupStyle.Mention ||
+                span.style is MarkupStyle.Passthrough
+            if (preserve) listOf(span) else SpanManager.subtractRange(span, selStart, selEnd)
         }
 
         replaceSpans(SpanManager.consolidateSpans(updatedSpans))
@@ -847,8 +960,7 @@ class HyphenTextState(
         
         val existingLink = _spans.find { it.style is MarkupStyle.Link && selStart >= it.start && selStart <= it.end }
         if (existingLink != null) {
-            
-            activeLinkForEditing = existingLink
+            editLink(existingLink)
             return
         }
         
@@ -862,6 +974,7 @@ class HyphenTextState(
             
             replaceSpans(SpanManager.consolidateSpans(updated))
             
+            dismissSpanInteraction()
             activeLinkForEditing = _spans.find { it.style == newLinkStyle && it.start == selStart } ?: newSpan
         } else {
             saveSnapshot(force = true)
@@ -879,8 +992,83 @@ class HyphenTextState(
             
             replaceSpans(SpanManager.consolidateSpans(updated))
             
+            dismissSpanInteraction()
             activeLinkForEditing = _spans.find { it.style == newLinkStyle && it.start == selStart } ?: newSpan
         }
+    }
+
+    fun textOf(span: MarkupStyleRange): String {
+        val safeStart = span.start.coerceIn(0, text.length)
+        val safeEnd = span.end.coerceIn(safeStart, text.length)
+        return text.substring(safeStart, safeEnd)
+    }
+
+    fun markdownOf(span: MarkupStyleRange): String =
+        (span.style as? MarkupStyle.Passthrough)?.rawMarkdown ?: toMarkdown(span.start, span.end)
+
+    fun removeSpan(span: MarkupStyleRange) {
+        val index = _spans.indexOf(span)
+        if (index == -1) return
+        saveSnapshot(force = true)
+        val remaining = _spans.toMutableList().apply { removeAt(index) }
+        replaceSpans(SpanManager.consolidateSpans(remaining))
+        if (activeLinkForEditing == span) activeLinkForEditing = null
+        if (activeSpanInteraction?.span == span) dismissSpanInteraction()
+        selectionManager.clear()
+    }
+
+    fun editLink(span: MarkupStyleRange) {
+        if (span.style is MarkupStyle.Link && span in _spans) {
+            dismissSpanInteraction()
+            activeLinkForEditing = span
+        }
+    }
+
+    fun dismissLinkEdit() {
+        activeLinkForEditing = null
+    }
+
+    fun openSpanInteraction(
+        span: MarkupStyleRange,
+        trigger: SpanTrigger = SpanTrigger.Programmatic,
+        inputDevice: SpanInputDevice = SpanInputDevice.Programmatic,
+        overlappingSpans: List<MarkupStyleRange> = listOf(span),
+        hitOffset: Int = span.start,
+    ) {
+        if (span !in _spans) return
+        activeSpanInteraction = SpanInteractionRequest(
+            span = span,
+            trigger = trigger,
+            inputDevice = inputDevice,
+            overlappingSpans = overlappingSpans,
+            hitOffset = hitOffset,
+        )
+    }
+
+    fun dismissSpanInteraction() {
+        activeSpanInteraction = null
+    }
+
+    fun replaceSpanText(
+        span: MarkupStyleRange,
+        replacement: String,
+        keepStyle: Boolean = false,
+    ) {
+        replaceSpanInternal(span, replacement, if (keepStyle) span.style else null)
+    }
+
+    fun replaceMention(
+        span: MarkupStyleRange,
+        newDisplay: String,
+        newScheme: String = (span.style as? MarkupStyle.Mention)?.scheme ?: "mention",
+        newId: String = (span.style as? MarkupStyle.Mention)?.id ?: "",
+    ) {
+        replaceSpanInternal(
+            span = span,
+            replacement = newDisplay,
+            replacementStyle = MarkupStyle.Mention(id = newId, display = newDisplay, scheme = newScheme),
+        )
+        updateActiveTrigger(null)
     }
 
     /**
@@ -891,27 +1079,83 @@ class HyphenTextState(
      * @param newUrl The new URL to associate with the link.
      */
     fun updateLink(span: MarkupStyleRange, newText: String, newUrl: String) {
+        replaceSpanInternal(span, newText, MarkupStyle.Link(newUrl))
+    }
+
+    fun updateCodeFenceLanguage(span: MarkupStyleRange, newLanguage: String) {
+        val index = _spans.indexOf(span)
+        if (index == -1) return
+        val style = span.style as? MarkupStyle.Passthrough ?: return
+        val info = CodeFenceUtils.parseOpening(style.rawMarkdown) ?: return
+        val updatedRaw = CodeFenceUtils.replaceLanguage(style.rawMarkdown, newLanguage) ?: return
+        if (updatedRaw == style.rawMarkdown) return
+
+        val oldOpeningEndAbs = span.start + info.openingLineEnd
+        val newOpeningLine = updatedRaw.substring(0, updatedRaw.indexOf('\n').let { if (it == -1) updatedRaw.length else it })
+        val lengthDiff = updatedRaw.length - style.rawMarkdown.length
+
+        val prevSel = textFieldState.selection
+        val safeOldOpenEnd = oldOpeningEndAbs.coerceIn(span.start, textFieldState.text.length)
+        val newOpenEndAbs = span.start + newOpeningLine.length
+        fun mapOffset(offset: Int): Int = when {
+            offset < span.start -> offset
+            offset <= safeOldOpenEnd -> offset.coerceAtMost(newOpenEndAbs)
+            else -> offset + lengthDiff
+        }
+
+        saveSnapshot(force = true)
+
+        textFieldState.edit {
+            replace(span.start, oldOpeningEndAbs.coerceIn(span.start, length), newOpeningLine)
+            val newStart = mapOffset(prevSel.start).coerceIn(0, length)
+            val newEnd = mapOffset(prevSel.end).coerceIn(0, length)
+            this.selection = TextRange(newStart, newEnd)
+        }
+
+        val remaining = _spans.toMutableList().apply { removeAt(index) }
+        val shifted = SpanManager.shiftSpans(remaining, oldOpeningEndAbs, lengthDiff)
+        val updatedSpan = MarkupStyleRange(
+            style = MarkupStyle.Passthrough(updatedRaw),
+            start = span.start,
+            end = span.end + lengthDiff,
+        )
+        replaceSpans(SpanManager.consolidateSpans(shifted + updatedSpan))
+        if (activeSpanInteraction?.span == span) dismissSpanInteraction()
+        clearPendingOverrides()
+        selectionManager.clear()
+    }
+
+    private fun replaceSpanInternal(
+        span: MarkupStyleRange,
+        replacement: String,
+        replacementStyle: MarkupStyle?,
+    ) {
         val index = _spans.indexOf(span)
         if (index == -1) return
 
         saveSnapshot(force = true)
-        
-        val lengthDiff = newText.length - (span.end - span.start)
 
         textFieldState.edit {
-            replace(span.start, span.end, newText)
+            replace(span.start, span.end, replacement)
+            this.selection = TextRange(span.start + replacement.length)
         }
 
         val remainingSpans = _spans.toMutableList().apply { removeAt(index) }
-        val shiftedSpans = SpanManager.shiftSpans(remainingSpans, span.start, lengthDiff)
+        val shiftedSpans = SpanManager.spliceRange(remainingSpans, span.start, span.end, replacement.length)
+        val updatedSpans = if (replacementStyle != null && replacement.isNotEmpty()) {
+            shiftedSpans + MarkupStyleRange(
+                style = replacementStyle,
+                start = span.start,
+                end = span.start + replacement.length,
+            )
+        } else {
+            shiftedSpans
+        }
 
-        val updatedSpan = MarkupStyleRange(
-            style = MarkupStyle.Link(newUrl),
-            start = span.start,
-            end = span.start + newText.length
-        )
-        
-        replaceSpans(SpanManager.consolidateSpans(shiftedSpans + updatedSpan))
+        replaceSpans(SpanManager.consolidateSpans(updatedSpans))
+        if (activeLinkForEditing == span) activeLinkForEditing = null
+        if (activeSpanInteraction?.span == span) dismissSpanInteraction()
+        clearPendingOverrides()
         selectionManager.clear()
     }
  
@@ -948,8 +1192,8 @@ class HyphenTextState(
 
         if (style in StyleSets.allHeadings) {
             val (selStart, selEnd) = resolvedSelection()
-            val startLine = text.lastIndexOf('\n', (selStart - 1).coerceAtLeast(0)).let { if (it == -1) 0 else it + 1 }
-            val endLine = text.indexOf('\n', selEnd).let { if (it == -1) text.length else it }
+            val startLine = BlockStyleManager.lineStartAt(text, selStart)
+            val endLine = BlockStyleManager.lineEndAt(text, selEnd)
             return _spans.any { span ->
                 span.style == style && span.start <= startLine && span.end >= endLine
             }
@@ -1043,11 +1287,12 @@ class HyphenTextState(
      * @param end End index of the range to serialize, exclusive. Defaults to [text] length.
      * @return A Markdown-formatted string representing the specified range.
      */
-    fun toMarkdown(start: Int = 0, end: Int = text.length): String {
-        val safeStart = start.coerceIn(0, text.length)
-        val safeEnd = end.coerceIn(safeStart, text.length)
+    fun toMarkdown(start: Int = 0, end: Int = textFieldState.text.length): String {
+        val docLen = textFieldState.text.length
+        val safeStart = start.coerceIn(0, docLen)
+        val safeEnd = end.coerceIn(safeStart, docLen)
 
-        if (safeStart == 0 && safeEnd == text.length) {
+        if (safeStart == 0 && safeEnd == docLen) {
             _cachedMarkdown?.let { return it }
         }
 
@@ -1057,9 +1302,9 @@ class HyphenTextState(
         }
         
         val serialized = MarkdownSerializer.serialize(textFieldState.text.toString(), exportSpans, safeStart, safeEnd)
-        val result = serialized.replace('\u00A0', ' ')
+        val result = if (serialized.indexOf('\u00A0') == -1) serialized else serialized.replace('\u00A0', ' ')
 
-        if (safeStart == 0 && safeEnd == text.length) {
+        if (safeStart == 0 && safeEnd == docLen) {
             _cachedMarkdown = result
         }
         return result
@@ -1071,24 +1316,9 @@ class HyphenTextState(
      * * @param markdown The Markdown string to parse and display.
      */
     fun setMarkdown(markdown: String) {
-        val markdownResult = MarkdownProcessor.process(markdown, 0, triggerConfigs)
-
-        textFieldState.edit {
-            if (markdownResult != null) {
-                replace(0, length, markdownResult.cleanText)
-            } else {
-                replace(0, length, markdown)
-            }
-        }
-
-        replaceSpans(
-            if (markdownResult != null) SpanManager.consolidateSpans(markdownResult.newSpans)
-            else emptyList()
-        )
-
-        clearPendingOverrides()
-        selectionManager.clear()
-        historyManager.clear()
+        val normalized = normalizeLineEndings(markdown)
+        val markdownResult = MarkdownProcessor.process(normalized, 0, triggerConfigs)
+        applyLoadedMarkdown(normalized, markdownResult)
     }
 
     /**
@@ -1106,16 +1336,16 @@ class HyphenTextState(
      * @param markdown The Markdown string to parse and display.
      */
     suspend fun setMarkdownAsync(markdown: String) {
+        val normalized = normalizeLineEndings(markdown)
         val markdownResult = withContext(Dispatchers.Default) {
-            MarkdownProcessor.process(markdown, 0, triggerConfigs)
+            MarkdownProcessor.process(normalized, 0, triggerConfigs)
         }
+        applyLoadedMarkdown(normalized, markdownResult)
+    }
 
+    private fun applyLoadedMarkdown(fallbackText: String, markdownResult: MarkdownProcessor.ProcessResult?) {
         textFieldState.edit {
-            if (markdownResult != null) {
-                replace(0, length, markdownResult.cleanText)
-            } else {
-                replace(0, length, markdown)
-            }
+            replace(0, length, markdownResult?.cleanText ?: fallbackText)
         }
 
         replaceSpans(
@@ -1124,6 +1354,8 @@ class HyphenTextState(
         )
 
         clearPendingOverrides()
+        dismissSpanInteraction()
+        activeLinkForEditing = null
         selectionManager.clear()
         historyManager.clear()
     }
@@ -1131,76 +1363,15 @@ class HyphenTextState(
 
 
     private fun updateActiveTrigger(buffer: TextFieldBuffer, changeOrigin: Int, rawLengthDifference: Int) {
-        val cursor = buffer.selection.start
-        val currentText = buffer.asCharSequence()
-
-        val sortedConfigs = triggerConfigs.sortedByDescending { it.trigger.length }
-
-        activeTrigger?.let { trigger ->
-            if (cursor < trigger.startIndex) {
-                updateActiveTrigger(null)
-                return@let
-            }
-            
-            val currentText = buffer.asCharSequence()
-            val textFromStart = currentText.substring(trigger.startIndex, cursor)
-
-            if (!textFromStart.startsWith(trigger.config.trigger)) {
-                updateActiveTrigger(null)
-                return@let
-            }
-
-            val betterConfig = sortedConfigs.find { it.trigger.length > trigger.config.trigger.length && textFromStart.startsWith(it.trigger) }
-            if (betterConfig != null) {
-                val newQuery = textFromStart.removePrefix(betterConfig.trigger)
-                updateActiveTrigger(TriggerState(betterConfig, trigger.startIndex, newQuery))
-                return@let
-            }
-
-            val query = textFromStart.removePrefix(trigger.config.trigger)
-
-            if (trigger.config.endTrigger == null) {
-                if (query.any { it.isWhitespace() || it == '\u00A0' }) {
-                    updateActiveTrigger(null)
-                    return@let
-                }
-            } else {
-                if (query.contains(trigger.config.endTrigger)) {
-                    updateActiveTrigger(null)
-                    return@let
-                }
-            }
-
-            updateActiveTrigger(trigger.copy(query = query))
-        }
-
-        if (activeTrigger == null) {
-            sortedConfigs.forEach { config ->
-                var searchStart = cursor - 1
-                while (searchStart >= 0) {
-                    val char = currentText[searchStart]
-                    if (char.isWhitespace() || char == '\n' || char == '\u00A0') break
-
-                    val isInsideCompletedMention = _spans.any { 
-                        it.style is MarkupStyle.Mention && it.style.id.isNotEmpty() && searchStart >= it.start && searchStart < it.end 
-                    }
-                    if (isInsideCompletedMention) break
-                    
-                    val candidateStart = currentText.substring(searchStart, (searchStart + config.trigger.length).coerceAtMost(currentText.length))
-                    if (candidateStart == config.trigger) {
-                        val textSinceTrigger = currentText.substring(searchStart + config.trigger.length, cursor)
-
-                        val isAlreadyClosed = config.endTrigger?.let { textSinceTrigger.contains(it) } ?: false
-                        
-                        if (!isAlreadyClosed) {
-                            val query = textSinceTrigger
-                            updateActiveTrigger(TriggerState(config, searchStart, query))
-                            return@forEach
-                        }
-                    }
-                    searchStart--
-                }
-            }
+        val next = TriggerScanner.resolveActiveTrigger(
+            currentText = buffer.asCharSequence(),
+            cursor = buffer.selection.start,
+            activeTrigger = activeTrigger,
+            triggerConfigs = triggerConfigs,
+            spans = _spans,
+        )
+        if (next != activeTrigger) {
+            updateActiveTrigger(next)
         }
     }
 
@@ -1215,8 +1386,12 @@ class HyphenTextState(
             shiftedSpans =
                 BlockStyleManager.applyBlockStyle(this, shiftedSpans, effectiveSel, style)
         }
-        val result = MarkdownProcessor.process(text, selection.start)
-        val inlineSpans = shiftedSpans.filterNot { BlockStyleManager.isBlockStyle(it.style) }
+        mergeBlockSpansFromMarkdown(shiftedSpans, selection.start)
+    }
+
+    private fun mergeBlockSpansFromMarkdown(baseSpans: List<MarkupStyleRange>, cursor: Int) {
+        val result = MarkdownProcessor.process(text, cursor)
+        val inlineSpans = baseSpans.filterNot { BlockStyleManager.isBlockStyle(it.style) }
         replaceSpans(
             if (result != null) {
                 SpanManager.consolidateSpans(SpanManager.mergeSpans(inlineSpans, result.newSpans))
@@ -1230,8 +1405,8 @@ class HyphenTextState(
         val isHeading = style in StyleSets.allHeadings
 
         val (selStart, selEnd) = if (isHeading) {
-            val startLine = text.lastIndexOf('\n', (selection.start - 1).coerceAtLeast(0)).let { if (it == -1) 0 else it + 1 }
-            val endLine = text.indexOf('\n', selection.end).let { if (it == -1) text.length else it }
+            val startLine = BlockStyleManager.lineStartAt(text, selection.start)
+            val endLine = BlockStyleManager.lineEndAt(text, selection.end)
             startLine to endLine
         } else {
             resolvedSelection()
@@ -1252,23 +1427,11 @@ class HyphenTextState(
 
         val hasHeadingSpan = _spans.any { it.style == style && it.start <= selStart && it.end >= selEnd }
         if (isHeading && !hasHeadingSpan) {
-            val otherHeadings = StyleSets.allHeadings.filter { it != style }
+            val otherHeadings = StyleSets.allHeadings.filter { it != style }.toHashSet()
 
             newSpans = newSpans.flatMap { span ->
                 when (span.style) {
-                    in otherHeadings -> {
-                        when {
-                            span.end <= selStart || span.start >= selEnd -> listOf(span)
-                            span.start >= selStart && span.end <= selEnd -> emptyList()
-                            span.start < selStart && span.end > selEnd -> listOf(
-                                span.copy(end = selStart),
-                                span.copy(start = selEnd),
-                            )
-
-                            span.start < selStart -> listOf(span.copy(end = selStart))
-                            else -> listOf(span.copy(start = selEnd))
-                        }
-                    }
+                    in otherHeadings -> SpanManager.subtractRange(span, selStart, selEnd)
                     style -> {
                         if (span.start >= selStart && span.end <= selEnd) {
                             val splitSpans = mutableListOf<MarkupStyleRange>()
@@ -1313,8 +1476,15 @@ class HyphenTextState(
     }
 
     internal fun saveSnapshot(force: Boolean = false) {
+        if (!force && historyManager.isDebouncing(false)) {
+            historyManager.refreshDebounce()
+            return
+        }
         historyManager.saveSnapshot(getCurrentSnapshot(), force)
     }
+
+    private fun normalizeLineEndings(text: String): String =
+        if (text.indexOf('\r') == -1) text else text.replace("\r\n", "\n").replace('\r', '\n')
 
     private fun restoreSnapshot(snapshot: EditorSnapshot) {
         isUndoingOrRedoing = true
@@ -1324,6 +1494,9 @@ class HyphenTextState(
         }
         replaceSpans(snapshot.spans)
         clearPendingOverrides()
+        updateActiveTrigger(null)
+        dismissSpanInteraction()
+        activeLinkForEditing = null
         isUndoingOrRedoing = false
     }
 }

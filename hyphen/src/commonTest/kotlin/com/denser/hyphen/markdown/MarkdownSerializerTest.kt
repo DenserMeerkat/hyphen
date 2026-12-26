@@ -127,6 +127,24 @@ class MarkdownSerializerTest {
         )
 
         val result = MarkdownSerializer.serialize(text, spans)
-        assertEquals("***__nestedformatting__***", result)
+        assertEquals("***<u>nestedformatting</u>***", result)
+    }
+
+    @Test
+    fun `serialize handles multi-backtick inline code, bare autolinks, and space-in-id mentions`() {
+        val codeText = "`foo`"
+        val codeResult = MarkdownSerializer.serialize(codeText, listOf(MarkupStyleRange(MarkupStyle.InlineCode, 0, codeText.length)))
+        assertEquals("`` `foo` ``", codeResult)
+
+        val urlText = "https://example.com"
+        val urlResult = MarkdownSerializer.serialize(urlText, listOf(MarkupStyleRange(MarkupStyle.Link(urlText), 0, urlText.length)))
+        assertEquals("https://example.com", urlResult)
+
+        val mentionText = "@John"
+        val mentionResult = MarkdownSerializer.serialize(
+            mentionText,
+            listOf(MarkupStyleRange(MarkupStyle.Mention(id = "id with space", display = "@John", scheme = "user"), 0, mentionText.length)),
+        )
+        assertEquals("[@John](<user:id with space>)", mentionResult)
     }
 }

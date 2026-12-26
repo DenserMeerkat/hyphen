@@ -47,52 +47,96 @@ object MarkdownSerializer {
     }
 
     fun serialize(text: String, spans: List<MarkupStyleRange>): String {
-        var currentText = text
         val passthroughSpans = spans
             .filter { it.style is MarkupStyle.Passthrough }
-            .sortedByDescending { it.start }
+            .sortedBy { it.start }
 
-        for (pSpan in passthroughSpans) {
-            val style = pSpan.style as MarkupStyle.Passthrough
-            val safeStart = pSpan.start.coerceIn(0, currentText.length)
-            val safeEnd = pSpan.end.coerceIn(safeStart, currentText.length)
-            currentText = currentText.replaceRange(safeStart, safeEnd, style.rawMarkdown)
+        val builder = if (passthroughSpans.isEmpty()) {
+            StringBuilder(text)
+        } else {
+            val sb = StringBuilder(text.length)
+            var pos = 0
+            for (pSpan in passthroughSpans) {
+                val style = pSpan.style as MarkupStyle.Passthrough
+                val safeStart = pSpan.start.coerceIn(0, text.length)
+                val safeEnd = pSpan.end.coerceIn(safeStart, text.length)
+                if (safeStart < pos) continue
+                if (safeStart > pos) sb.appendRange(text, pos, safeStart)
+                sb.append(style.rawMarkdown)
+                pos = safeEnd
+            }
+            if (pos < text.length) sb.appendRange(text, pos, text.length)
+            sb
         }
-
-        val builder = StringBuilder(currentText)
 
         val insertions = mutableListOf<Insertion>()
 
         for (span in spans) {
-            val startSymbol = when (span.style) {
-                is MarkupStyle.Bold -> "**"
-                is MarkupStyle.Italic -> "*"
-                is MarkupStyle.Underline -> "__"
-                is MarkupStyle.Strikethrough -> "~~"
-                is MarkupStyle.Highlight -> "=="
-                is MarkupStyle.InlineCode -> "`"
-                is MarkupStyle.H1 -> "# "
-                is MarkupStyle.H2 -> "## "
-                is MarkupStyle.H3 -> "### "
-                is MarkupStyle.H4 -> "#### "
-                is MarkupStyle.H5 -> "##### "
-                is MarkupStyle.H6 -> "###### "
-                is MarkupStyle.Link -> "["
-                is MarkupStyle.Mention -> "["
-                else -> null
-            }
+            val safeSpanStart = span.start.coerceIn(0, text.length)
+            val safeSpanEnd = span.end.coerceIn(safeSpanStart, text.length)
+            val innerText = text.substring(safeSpanStart, safeSpanEnd)
 
-            val endSymbol = when (val style = span.style) {
-                in StyleSets.allHeadings -> ""
-                is MarkupStyle.Link -> "](${style.url})"
-                is MarkupStyle.Mention -> "](${style.scheme}:${style.id})"
-                else -> startSymbol
+            var startSymbol: String? = null
+            var endSymbol: String? = null
+
+            when (val style = span.style) {
+                is MarkupStyle.Bold -> {
+                    startSymbol = "**"
+                    endSymbol = "**"
+                }
+                is MarkupStyle.Italic -> {
+                    startSymbol = "*"
+                    endSymbol = "*"
+                }
+                is MarkupStyle.Underline -> {
+                    startSymbol = "<u>"
+                    endSymbol = "</u>"
+                }
+                is MarkupStyle.Strikethrough -> {
+                    startSymbol = "~~"
+                    endSymbol = "~~"
+                }
+                is MarkupStyle.Highlight -> {
+                    startSymbol = "=="
+                    endSymbol = "=="
+                }
+                is MarkupStyle.InlineCode -> {
+                    val fence = inlineCodeFence(innerText)
+                    val needsPad = fence.length > 1 && (
+                        innerText.startsWith('`') ||
+                            innerText.endsWith('`') ||
+                            (innerText.startsWith(' ') && innerText.endsWith(' ') && innerText.any { it != ' ' })
+                    )
+                    startSymbol = if (needsPad) "$fence " else fence
+                    endSymbol = if (needsPad) " $fence" else fence
+                }
+                is MarkupStyle.H1 -> startSymbol = "# "
+                is MarkupStyle.H2 -> startSymbol = "## "
+                is MarkupStyle.H3 -> startSymbol = "### "
+                is MarkupStyle.H4 -> startSymbol = "#### "
+                is MarkupStyle.H5 -> startSymbol = "##### "
+                is MarkupStyle.H6 -> startSymbol = "###### "
+                is MarkupStyle.Link -> {
+                    if (innerText != style.url || !isBareAutolinkUrl(style.url)) {
+                        startSymbol = "["
+                        endSymbol = "](${style.url})"
+                    }
+                }
+                is MarkupStyle.Mention -> {
+                    startSymbol = "["
+                    endSymbol = if (style.id.any { it.isWhitespace() }) {
+                        "](<${style.scheme}:${style.id}>)"
+                    } else {
+                        "](${style.scheme}:${style.id})"
+                    }
+                }
+                else -> {}
             }
 
             if (startSymbol != null) {
                 val priority = getStylePriority(span.style)
                 insertions.add(Insertion(span.start, startSymbol, isClosing = false, priority))
-                if (endSymbol != null && endSymbol.isNotEmpty()) {
+                if (!endSymbol.isNullOrEmpty()) {
                     insertions.add(Insertion(span.end, endSymbol, isClosing = true, priority))
                 }
             }
@@ -100,21 +144,13 @@ object MarkdownSerializer {
 
         insertions.sortWith(Comparator { a, b ->
             if (a.index != b.index) {
-                // Primary sort: index DESCENDING (insert from end to start)
                 b.index.compareTo(a.index)
             } else if (a.isClosing != b.isClosing) {
-                // Secondary sort: Openings before Closings in the list
-                // (Closing inserted last -> ends up on the left: "] [")
                 a.isClosing.compareTo(b.isClosing)
             } else {
-                // Tertiary sort: Priority
                 if (a.isClosing) {
-                    // For Closings: Outer (lower priority) before Inner (higher priority) in list
-                    // (Inner inserted last -> ends up on the left: "Inner Outer")
                     a.priority.compareTo(b.priority)
                 } else {
-                    // For Openings: Inner (higher priority) before Outer (lower priority) in list
-                    // (Outer inserted last -> ends up on the left: "Outer Inner")
                     b.priority.compareTo(a.priority)
                 }
             }
@@ -127,4 +163,22 @@ object MarkdownSerializer {
 
         return builder.toString()
     }
+
+    private fun inlineCodeFence(content: String): String {
+        var maxRun = 0
+        var currentRun = 0
+        for (ch in content) {
+            if (ch == '`') {
+                currentRun++
+                if (currentRun > maxRun) maxRun = currentRun
+            } else {
+                currentRun = 0
+            }
+        }
+        return "`".repeat(maxRun + 1)
+    }
+
+    private fun isBareAutolinkUrl(url: String): Boolean =
+        (url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true)) &&
+            url.none { it.isWhitespace() }
 }

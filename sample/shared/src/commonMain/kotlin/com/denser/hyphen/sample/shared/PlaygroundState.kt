@@ -5,11 +5,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.denser.hyphen.ui.style.BlockquoteStyle
+import com.denser.hyphen.ui.style.DividerLineStyle
 import com.denser.hyphen.ui.style.HyphenStyleConfig
+import com.denser.hyphen.ui.style.PillStyle
+import com.denser.hyphen.ui.style.HyphenStyleConfigBuilder
 
 enum class EditorMode {
     BasicEditor,
@@ -38,21 +42,14 @@ enum class AppLanguage {
 
 class PlaygroundState {
 
-    // ── Editor mode ──────────────────────────────────────────────────────────
     var editorMode by mutableStateOf(EditorMode.BasicEditor)
     var textFieldVariant by mutableStateOf(TextFieldVariant.Filled)
-
-    // ── Language & Direction ──────────────────────────────────────────────────
     var currentLanguage by mutableStateOf(AppLanguage.English)
 
-    // ── Tool Windows (Independent, IntelliJ style) ───────────────────────────
     var activeLeftTool by mutableStateOf<LeftToolWindow?>(LeftToolWindow.StyleConfig)
     var activeBottomTool by mutableStateOf<BottomToolWindow?>(BottomToolWindow.MarkdownOutput)
-
-    // Compact layout active tab (for mobile viewports)
     var activeMobileTab by mutableStateOf<MobileTab>(MobileTab.Editor)
 
-    // ── Text & Layout Options ────────────────────────────────────────────────
     var isRtl by mutableStateOf(false)
     var isReadOnly by mutableStateOf(false)
     var isEnabled by mutableStateOf(true)
@@ -62,11 +59,9 @@ class PlaygroundState {
     var horizontalPadding by mutableStateOf(16f)
     var indentSpaces by mutableStateOf(4)
 
-    // ── Cursor Config ────────────────────────────────────────────────────────
     var useCursorColorOverride by mutableStateOf(false)
     var cursorColor by mutableStateOf(Color(0xFF3B82F6))
 
-    // ── TextField specific options ───────────────────────────────────────────
     var showLabel by mutableStateOf(true)
     var labelText by mutableStateOf("Document Content")
     var useFloatingLabel by mutableStateOf(true)
@@ -79,21 +74,24 @@ class PlaygroundState {
 
     var isError by mutableStateOf(false)
 
-    // ── Style Config options ─────────────────────────────────────────────────
-
-    // Inline Styles
     var useBoldColorOverride by mutableStateOf(false)
     var boldColor by mutableStateOf(Color(0xFF1E293B))
 
+    var usePillBackgrounds by mutableStateOf(true)
+    var useMentionPills by mutableStateOf(false)
     var highlightColor by mutableStateOf(Color(0xFFFDE047))
     var highlightAlpha by mutableStateOf(0.45f)
+    var codeBgAlpha by mutableStateOf(0.20f)
 
-    var inlineCodeBgAlpha by mutableStateOf(0.12f)
+    var showCodeLanguagePicker by mutableStateOf(true)
+    var showCodeCopyButton by mutableStateOf(true)
+    var showCodeLineCountFooter by mutableStateOf(false)
+    var useSyntaxHighlighting by mutableStateOf(true)
+    var highlightTheme by mutableStateOf(SampleHighlightTheme.Atom)
 
     var linkColor by mutableStateOf(Color(0xFF2563EB))
     var linkUnderline by mutableStateOf(true)
 
-    // Headings
     var headingBold by mutableStateOf(true)
     var h1Size by mutableStateOf(26f)
     var h2Size by mutableStateOf(22f)
@@ -102,9 +100,9 @@ class PlaygroundState {
     var h5Size by mutableStateOf(14f)
     var h6Size by mutableStateOf(13f)
 
-    // Blockquote
     var useBlockquoteTextColorOverride by mutableStateOf(false)
     var blockquoteTextColor by mutableStateOf(Color(0xFF64748B))
+    var useBlockquoteBackground by mutableStateOf(true)
     var blockquoteBgColor by mutableStateOf(Color(0xFF94A3B8))
     var blockquoteBgAlpha by mutableStateOf(0.12f)
     var blockquoteBorderColor by mutableStateOf(Color(0xFF64748B))
@@ -112,120 +110,111 @@ class PlaygroundState {
     var blockquoteBorderWidth by mutableStateOf(4f)
     var blockquoteCornerRadius by mutableStateOf(4f)
 
-    // Mentions
     var userMentionColor by mutableStateOf(Color(0xFF2563EB))
     var tagMentionColor by mutableStateOf(Color(0xFF16A34A))
     var varMentionColor by mutableStateOf(Color(0xFF9333EA))
 
-    // Checkboxes
     var checkedStrikethrough by mutableStateOf(true)
     var checkedGrayOut by mutableStateOf(true)
 
-    // ── Style Builder ────────────────────────────────────────────────────────
-    fun buildStyleConfig(): HyphenStyleConfig {
-        val baseConfig = HyphenStyleConfig()
+    var dividerLineStyle by mutableStateOf(DividerLineStyle.Solid)
+    var dividerThickness by mutableStateOf(2f)
+    var dividerInset by mutableStateOf(0f)
 
-        return HyphenStyleConfig(
-            boldStyle = if (useBoldColorOverride) {
-                SpanStyle(fontWeight = FontWeight.Bold, color = boldColor)
-            } else {
-                baseConfig.boldStyle
-            },
+    fun buildStyleConfig(dark: Boolean = false): HyphenStyleConfig {
+        val overrides: HyphenStyleConfigBuilder.() -> Unit = {
+        val hiColor = highlightColor.copy(alpha = highlightAlpha)
+        inline = inline.copy(
+            bold = if (useBoldColorOverride) SpanStyle(fontWeight = FontWeight.Bold, color = boldColor) else inline.bold,
+            highlight = if (usePillBackgrounds) SpanStyle() else SpanStyle(background = hiColor),
+            highlightPill = if (usePillBackgrounds) PillStyle(backgroundColor = hiColor) else null,
+        )
 
-            highlightStyle = SpanStyle(
-                background = highlightColor.copy(alpha = highlightAlpha),
-            ),
+        val codeBg = code.blockBackground.copy(alpha = codeBgAlpha)
+        code = code.copy(
+            inlineStyle = if (usePillBackgrounds) code.inlineStyle else code.inlineStyle.copy(background = codeBg),
+            inlinePill = if (usePillBackgrounds) PillStyle(backgroundColor = codeBg) else null,
+            blockBackground = codeBg,
+            showLanguagePicker = showCodeLanguagePicker,
+            showCopyButton = showCodeCopyButton,
+            languages = if (useSyntaxHighlighting) SampleCodeHighlighter.supportedLanguages else HyphenStyleConfig.DefaultCodeLanguages,
+            highlighter = if (useSyntaxHighlighting) SampleCodeHighlighter.forTheme(highlightTheme, dark) else null,
+        )
 
-            inlineCodeStyle = baseConfig.inlineCodeStyle.copy(
-                background = baseConfig.inlineCodeStyle.background.copy(alpha = inlineCodeBgAlpha),
-            ),
+        link = SpanStyle(
+            color = linkColor,
+            textDecoration = if (linkUnderline) TextDecoration.Underline else TextDecoration.None,
+        )
 
-            linkStyle = SpanStyle(
-                color = linkColor,
-                textDecoration = if (linkUnderline) {
-                    androidx.compose.ui.text.style.TextDecoration.Underline
-                } else {
-                    androidx.compose.ui.text.style.TextDecoration.None
-                },
-            ),
-
-            mentionStyles = mapOf(
+        mentions = mentions.copy(
+            byScheme = mapOf(
                 "user" to SpanStyle(color = userMentionColor, fontWeight = FontWeight.SemiBold),
                 "tag" to SpanStyle(color = tagMentionColor, fontWeight = FontWeight.SemiBold),
-                "var" to SpanStyle(
-                    color = varMentionColor,
-                    background = varMentionColor.copy(alpha = 0.12f),
-                    fontWeight = FontWeight.Medium,
-                ),
+                "var" to SpanStyle(color = varMentionColor, fontWeight = FontWeight.Medium),
             ),
-
-            h1Style = SpanStyle(
-                fontSize = h1Size.sp,
-                fontWeight = if (headingBold) FontWeight.Bold else FontWeight.Normal,
-            ),
-            h2Style = SpanStyle(
-                fontSize = h2Size.sp,
-                fontWeight = if (headingBold) FontWeight.Bold else FontWeight.Normal,
-            ),
-            h3Style = SpanStyle(
-                fontSize = h3Size.sp,
-                fontWeight = if (headingBold) FontWeight.Bold else FontWeight.Normal,
-            ),
-            h4Style = SpanStyle(
-                fontSize = h4Size.sp,
-                fontWeight = if (headingBold) FontWeight.SemiBold else FontWeight.Normal,
-            ),
-            h5Style = SpanStyle(
-                fontSize = h5Size.sp,
-                fontWeight = if (headingBold) FontWeight.SemiBold else FontWeight.Normal,
-            ),
-            h6Style = SpanStyle(
-                fontSize = h6Size.sp,
-                fontWeight = if (headingBold) FontWeight.SemiBold else FontWeight.Normal,
-            ),
-
-            blockquoteSpanStyle = if (useBlockquoteTextColorOverride) {
-                SpanStyle(
-                    color = blockquoteTextColor,
-                    fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
+            pillsByScheme = if (useMentionPills) {
+                mapOf(
+                    "user" to PillStyle(backgroundColor = userMentionColor.copy(alpha = 0.14f), horizontalPadding = 2.sp),
+                    "tag" to PillStyle(backgroundColor = tagMentionColor.copy(alpha = 0.14f), horizontalPadding = 2.sp),
+                    "var" to PillStyle(backgroundColor = varMentionColor.copy(alpha = 0.14f), horizontalPadding = 2.sp),
                 )
             } else {
-                SpanStyle(
-                    fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
-                )
+                mapOf("user" to null, "tag" to null, "var" to null)
             },
-
-            blockquoteStyle = BlockquoteStyle(
-                backgroundColor = blockquoteBgColor.copy(alpha = blockquoteBgAlpha),
-                borderColor = blockquoteBorderColor.copy(alpha = blockquoteBorderAlpha),
-                borderWidth = blockquoteBorderWidth.dp,
-                cornerRadius = blockquoteCornerRadius.dp,
-            ),
-
-            checkboxCheckedStyle = SpanStyle(
-                textDecoration = if (checkedStrikethrough) {
-                    androidx.compose.ui.text.style.TextDecoration.LineThrough
-                } else {
-                    androidx.compose.ui.text.style.TextDecoration.None
-                },
-                color = if (checkedGrayOut) {
-                    Color.Gray
-                } else {
-                    Color.Unspecified
-                },
-            ),
-
-            indentSpaces = indentSpaces,
         )
+
+        val hWeight = if (headingBold) FontWeight.Bold else FontWeight.Normal
+        val hSubWeight = if (headingBold) FontWeight.SemiBold else FontWeight.Normal
+        headings = headings.copy(
+            h1 = headings.h1.copy(fontSize = h1Size.sp, fontWeight = hWeight),
+            h2 = headings.h2.copy(fontSize = h2Size.sp, fontWeight = hWeight),
+            h3 = headings.h3.copy(fontSize = h3Size.sp, fontWeight = hWeight),
+            h4 = headings.h4.copy(fontSize = h4Size.sp, fontWeight = hSubWeight),
+            h5 = headings.h5.copy(fontSize = h5Size.sp, fontWeight = hSubWeight),
+            h6 = headings.h6.copy(fontSize = h6Size.sp, fontWeight = hSubWeight),
+        )
+
+        blockquote = blockquote.copy(
+            textStyle = if (useBlockquoteTextColorOverride) {
+                SpanStyle(color = blockquoteTextColor, fontStyle = FontStyle.Italic)
+            } else {
+                blockquote.textStyle.copy(fontStyle = FontStyle.Italic)
+            },
+            backgroundColor = if (useBlockquoteBackground) blockquoteBgColor.copy(alpha = blockquoteBgAlpha) else Color.Transparent,
+            barColor = blockquoteBorderColor.copy(alpha = blockquoteBorderAlpha),
+            barWidth = blockquoteBorderWidth.dp,
+            cornerRadius = blockquoteCornerRadius.dp,
+        )
+
+        indentSpaces = this@PlaygroundState.indentSpaces
+        divider = divider.copy(
+            thickness = dividerThickness.dp,
+            lineStyle = dividerLineStyle,
+            horizontalInset = dividerInset.dp,
+        )
+        lists = lists.copy(
+            checkboxChecked = SpanStyle(
+                textDecoration = if (checkedStrikethrough) TextDecoration.LineThrough else TextDecoration.None,
+                color = if (checkedGrayOut) inline.strikethrough.color else Color.Unspecified,
+            ),
+        )
+        }
+        return if (dark) HyphenStyleConfig.dark(overrides) else HyphenStyleConfig.light(overrides)
     }
 
-    // ── Resets ───────────────────────────────────────────────────────────────
     fun resetStyleConfig() {
         useBoldColorOverride = false
         boldColor = Color(0xFF1E293B)
+        usePillBackgrounds = true
+        useMentionPills = false
         highlightColor = Color(0xFFFDE047)
         highlightAlpha = 0.45f
-        inlineCodeBgAlpha = 0.12f
+        codeBgAlpha = 0.20f
+        showCodeLanguagePicker = true
+        showCodeCopyButton = true
+        showCodeLineCountFooter = false
+        useSyntaxHighlighting = true
+        highlightTheme = SampleHighlightTheme.Atom
         linkColor = Color(0xFF2563EB)
         linkUnderline = true
         headingBold = true
@@ -237,6 +226,7 @@ class PlaygroundState {
         h6Size = 13f
         useBlockquoteTextColorOverride = false
         blockquoteTextColor = Color(0xFF64748B)
+        useBlockquoteBackground = true
         blockquoteBgColor = Color(0xFF94A3B8)
         blockquoteBgAlpha = 0.12f
         blockquoteBorderColor = Color(0xFF64748B)
@@ -248,6 +238,9 @@ class PlaygroundState {
         varMentionColor = Color(0xFF9333EA)
         checkedStrikethrough = true
         checkedGrayOut = true
+        dividerLineStyle = DividerLineStyle.Solid
+        dividerThickness = 2f
+        dividerInset = 0f
     }
 
     fun resetEditorConfig() {

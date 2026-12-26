@@ -40,11 +40,11 @@ fun TriggerSuggestions(
     onSelect: (SuggestionItem) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    if (items.isEmpty()) return
-
     SideEffect {
         state.suggestionCount = items.size
     }
+
+    if (items.isEmpty()) return
 
     LaunchedEffect(state.suggestionSelectionRequested) {
         if (state.suggestionSelectionRequested) {

@@ -27,9 +27,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Density
 import com.denser.hyphen.state.HyphenTextState
 import com.denser.hyphen.ui.HyphenBasicTextEditor
-import com.denser.hyphen.ui.link.HyphenLinkConfig
+import com.denser.hyphen.ui.interaction.HyphenInteractions
 import com.denser.hyphen.ui.style.HyphenStyleConfig
-import com.denser.hyphen.ui.mention.HyphenMentionConfig
 import com.denser.hyphen.model.TriggerState
 
 /**
@@ -83,8 +82,8 @@ import com.denser.hyphen.model.TriggerState
  * @param contentPadding Padding between the inner field and decoration elements.
  * @param interactionSource Optional hoisted [MutableInteractionSource].
  * @param styleConfig Visual configuration for each [com.denser.hyphen.model.MarkupStyle].
- * @param mentionConfig Interaction configuration for mention spans — provides click handlers,
- *   personalized dropdown menus, and hover card content.
+ * @param interactions Unified interaction configuration for links, mentions, inline code,
+ *   passthrough blocks, and general spans. Defaults to built-in link UI.
  * @param triggerPopup Composable content shown in a popup when a trigger (like @ or #)
  *   is active. Provides the current [TriggerState] for rendering autocomplete suggestions.
  * @param onTextLayout Callback invoked on text layout recalculation.
@@ -130,9 +129,8 @@ fun HyphenTextField(
         )
     },
     interactionSource: MutableInteractionSource? = null,
-    styleConfig: HyphenStyleConfig = HyphenStyleConfig(),
-    linkConfig: HyphenLinkConfig = HyphenLinkConfig(),
-    mentionConfig: HyphenMentionConfig = HyphenMentionConfig(),
+    styleConfig: HyphenStyleConfig = HyphenStyleConfig.system(),
+    interactions: HyphenInteractions = HyphenInteractions(),
     triggerPopup: @Composable (TriggerState) -> Unit = {},
     showDefaultSuggestionsPopup: Boolean = true,
     onTextLayout: (Density.(getResult: () -> TextLayoutResult?) -> Unit)? = null,
@@ -168,8 +166,7 @@ fun HyphenTextField(
             readOnly = readOnly,
             textStyle = mergedTextStyle,
             styleConfig = styleConfig,
-            linkConfig = linkConfig,
-            mentionConfig = mentionConfig,
+            interactions = interactions,
             triggerPopup = triggerPopup,
             showDefaultSuggestionsPopup = showDefaultSuggestionsPopup,
             keyboardOptions = keyboardOptions,

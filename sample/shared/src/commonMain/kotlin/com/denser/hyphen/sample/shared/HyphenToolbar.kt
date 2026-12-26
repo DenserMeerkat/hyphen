@@ -236,7 +236,9 @@ fun HyphenToolbar(
         IconButton(
             onClick = { state.undo() },
             enabled = state.canUndo,
-            modifier = Modifier.size(36.dp),
+            modifier = Modifier
+                .size(36.dp)
+                .focusProperties { canFocus = false },
             colors = IconButtonDefaults.iconButtonColors(
                 contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 disabledContentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
@@ -252,7 +254,9 @@ fun HyphenToolbar(
         IconButton(
             onClick = { state.redo() },
             enabled = state.canRedo,
-            modifier = Modifier.size(36.dp),
+            modifier = Modifier
+                .size(36.dp)
+                .focusProperties { canFocus = false },
             colors = IconButtonDefaults.iconButtonColors(
                 contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 disabledContentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)

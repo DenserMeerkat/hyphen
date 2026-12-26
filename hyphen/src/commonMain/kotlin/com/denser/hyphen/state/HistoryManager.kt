@@ -24,17 +24,18 @@ internal class HistoryManager(
     val canUndo: Boolean get() = undoStack.isNotEmpty()
     val canRedo: Boolean get() = redoStack.isNotEmpty()
 
+    fun isDebouncing(force: Boolean = false): Boolean {
+        if (force) return false
+        return lastSaveTime?.let { it.elapsedNow().inWholeMilliseconds < debounceMillis } ?: false
+    }
+
     fun saveSnapshot(currentSnapshot: EditorSnapshot, force: Boolean = false) {
         val lastSnapshot = undoStack.lastOrNull()
         if (lastSnapshot == currentSnapshot) return
 
         val now = TimeSource.Monotonic.markNow()
 
-        val isDebouncing = !force && lastSaveTime?.let {
-            it.elapsedNow().inWholeMilliseconds < debounceMillis
-        } ?: false
-
-        if (isDebouncing) {
+        if (isDebouncing(force)) {
             lastSaveTime = now
             return
         }
@@ -46,6 +47,10 @@ internal class HistoryManager(
         if (undoStack.size > maxHistorySize) {
             undoStack.removeAt(0)
         }
+    }
+
+    fun refreshDebounce() {
+        lastSaveTime = TimeSource.Monotonic.markNow()
     }
 
     fun undo(currentState: EditorSnapshot): EditorSnapshot? {

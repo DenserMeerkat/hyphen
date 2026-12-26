@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -15,6 +16,11 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -168,6 +174,16 @@ private fun LinkField(
                 )
                 .background(MaterialTheme.colorScheme.surfaceContainerHighest)
                 .onFocusChanged { isFocused = it.isFocused }
+                .onPreviewKeyEvent { event ->
+                    if (onImeAction != null && event.type == KeyEventType.KeyDown &&
+                        (event.key == Key.Enter || event.key == Key.NumPadEnter)
+                    ) {
+                        onImeAction()
+                        true
+                    } else {
+                        false
+                    }
+                }
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             singleLine = true,
             textStyle = MaterialTheme.typography.bodyMedium.copy(
@@ -178,6 +194,11 @@ private fun LinkField(
             ),
             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
             keyboardOptions = keyboardOptions,
+            keyboardActions = if (onImeAction != null) {
+                KeyboardActions(onAny = { onImeAction() })
+            } else {
+                KeyboardActions.Default
+            },
             decorationBox = { inner ->
                 if (value.isEmpty()) {
                     Text(

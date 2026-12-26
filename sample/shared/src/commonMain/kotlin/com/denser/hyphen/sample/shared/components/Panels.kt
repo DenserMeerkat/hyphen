@@ -1,16 +1,7 @@
 package com.denser.hyphen.sample.shared.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
@@ -23,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.substring
 import androidx.compose.ui.unit.dp
+import com.denser.hyphen.model.MarkupStyle
 import com.denser.hyphen.sample.shared.VerticalScrollbarSlot
 import com.denser.hyphen.state.HyphenTextState
 
@@ -53,6 +45,16 @@ fun StateInspectorPanel(
             }
             if (state.activeLinkForEditing != null) {
                 InspectorRow("editing", "Link", accent = true)
+            }
+            state.activeSpanInteraction?.let { req ->
+                val label = when (req.span.style) {
+                    is MarkupStyle.Link -> "Link"
+                    is MarkupStyle.Mention -> "Mention"
+                    is MarkupStyle.InlineCode -> "InlineCode"
+                    is MarkupStyle.Passthrough -> "Passthrough"
+                    else -> "Span"
+                }
+                InspectorRow("interaction", "$label (${req.trigger})", accent = true)
             }
         }
     }
@@ -133,4 +135,4 @@ fun StateInspectorPanel(
     }
 }
 
-
+

@@ -47,6 +47,11 @@ import kotlin.math.roundToInt
 @Composable
 fun EditorConfigPanel(
     state: PlaygroundState,
+    isAndroid: Boolean = false,
+    onSelectLanguage: (com.denser.hyphen.sample.shared.AppLanguage) -> Unit = { lang ->
+        state.currentLanguage = lang
+        state.isRtl = lang == com.denser.hyphen.sample.shared.AppLanguage.Arabic
+    },
     modifier: Modifier = Modifier,
     verticalScrollbar: VerticalScrollbarSlot? = null,
 ) {
@@ -179,10 +184,7 @@ fun EditorConfigPanel(
                             languages.forEachIndexed { i, (lang, label) ->
                                 SegmentedButton(
                                     selected = state.currentLanguage == lang,
-                                    onClick = {
-                                        state.currentLanguage = lang
-                                        state.isRtl = (lang == com.denser.hyphen.sample.shared.AppLanguage.Arabic)
-                                    },
+                                    onClick = { onSelectLanguage(lang) },
                                     shape = SegmentedButtonDefaults.itemShape(i, languages.size),
                                     label = {
                                         Text(
@@ -198,8 +200,10 @@ fun EditorConfigPanel(
                     ToggleRow("RTL layout", state.isRtl) { state.isRtl = it }
                     ToggleRow("Read-only", state.isReadOnly) { state.isReadOnly = it }
                     ToggleRow("Enabled", state.isEnabled) { state.isEnabled = it }
-                    ToggleRow("Show suggestions popup", state.showSuggestionsPopup) {
-                        state.showSuggestionsPopup = it
+                    if (!isAndroid) {
+                        ToggleRow("Show suggestions popup", state.showSuggestionsPopup) {
+                            state.showSuggestionsPopup = it
+                        }
                     }
                 }
 

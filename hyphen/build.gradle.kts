@@ -83,6 +83,7 @@ kotlin {
                 implementation(libs.material3)
                 implementation(libs.ui)
                 implementation(libs.components.resources)
+                implementation(libs.jetbrains.markdown)
             }
         }
 

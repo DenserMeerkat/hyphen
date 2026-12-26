@@ -3,12 +3,119 @@ package com.denser.hyphen.state
 import androidx.compose.foundation.text.input.TextFieldBuffer
 import androidx.compose.foundation.text.input.insert
 import androidx.compose.ui.text.TextRange
-import com.denser.hyphen.markdown.MarkdownConstants
+import com.denser.hyphen.markdown.CodeFenceUtils
 import com.denser.hyphen.model.MarkupStyle
 import com.denser.hyphen.model.MarkupStyleRange
 import com.denser.hyphen.model.StyleSets
 
 internal object BlockStyleManager {
+
+    private fun isSpaceOrNbsp(c: Char): Boolean = c == ' ' || c == '\u00A0'
+
+    internal fun lineStartAt(text: CharSequence, index: Int): Int {
+        val prevNl = text.lastIndexOf('\n', (index - 1).coerceAtLeast(0))
+        return if (prevNl == -1) 0 else prevNl + 1
+    }
+
+    internal fun lineEndAt(text: CharSequence, lineStart: Int): Int {
+        val nextNl = text.indexOf('\n', lineStart)
+        return if (nextNl == -1) text.length else nextNl
+    }
+
+    internal fun leadingIndentLength(text: CharSequence, start: Int = 0, end: Int = text.length): Int {
+        var i = start
+        while (i < end && (text[i] == ' ' || text[i] == '\t')) i++
+        return i - start
+    }
+
+    internal fun selectedLineStarts(
+        text: CharSequence,
+        selStart: Int,
+        selEnd: Int,
+        excludeTrailingNewlineBoundary: Boolean = true,
+    ): List<Int> {
+        val lineStarts = mutableListOf(lineStartAt(text, selStart))
+        var currentStart = lineStarts[0]
+        while (currentStart < selEnd) {
+            val nextNewline = text.indexOf('\n', currentStart)
+            if (nextNewline == -1 || nextNewline >= selEnd) break
+            if (excludeTrailingNewlineBoundary && nextNewline == selEnd - 1 && selStart != selEnd) break
+            currentStart = nextNewline + 1
+            lineStarts.add(currentStart)
+        }
+        return lineStarts
+    }
+
+    private fun matchCheckboxPrefixLength(unindentedLine: String, checked: Boolean): Int {
+        if (unindentedLine.length < 6) return 0
+        val marker = unindentedLine[0]
+        if (marker != '-' && marker != '*') return 0
+        if (!isSpaceOrNbsp(unindentedLine[1])) return 0
+        if (unindentedLine[2] != '[' || unindentedLine[4] != ']') return 0
+        val checkChar = unindentedLine[3]
+        val validCheck = if (checked) checkChar == 'x' || checkChar == 'X' else checkChar == ' ' || checkChar == '\t'
+        if (!validCheck || !isSpaceOrNbsp(unindentedLine[5])) return 0
+        return 6
+    }
+
+    internal fun matchCheckboxUncheckedPrefixLength(unindentedLine: String): Int =
+        matchCheckboxPrefixLength(unindentedLine, checked = false)
+
+    internal fun matchCheckboxCheckedPrefixLength(unindentedLine: String): Int =
+        matchCheckboxPrefixLength(unindentedLine, checked = true)
+
+    internal fun matchBulletPrefixLength(unindentedLine: String): Int {
+        if (unindentedLine.length < 2) return 0
+        val marker = unindentedLine[0]
+        if (marker != '-' && marker != '*' && marker != '•') return 0
+        if (!isSpaceOrNbsp(unindentedLine[1])) return 0
+        return 2
+    }
+
+    internal fun matchOrderedPrefixLength(unindentedLine: String): Int {
+        var i = 0
+        while (i < unindentedLine.length && unindentedLine[i] in '0'..'9') i++
+        if (i == 0 || i + 1 >= unindentedLine.length) return 0
+        if (unindentedLine[i] != '.') return 0
+        if (!isSpaceOrNbsp(unindentedLine[i + 1])) return 0
+        return i + 2
+    }
+
+    internal fun matchBlockquotePrefixLength(line: String): Int {
+        if (line.length < 2) return 0
+        if (line[0] != '>' || !isSpaceOrNbsp(line[1])) return 0
+        return 2
+    }
+
+    private fun isCheckboxPrefixOnly(unindentedLine: String): Boolean {
+        if (unindentedLine.length !in 5..6) return false
+        val marker = unindentedLine[0]
+        if (marker != '-' && marker != '*') return false
+        if (!isSpaceOrNbsp(unindentedLine[1])) return false
+        if (unindentedLine[2] != '[' || unindentedLine[4] != ']') return false
+        return unindentedLine.length == 5 || isSpaceOrNbsp(unindentedLine[5])
+    }
+
+    private fun isBulletPrefixOnly(unindentedLine: String): Boolean {
+        if (unindentedLine.length !in 1..2) return false
+        val marker = unindentedLine[0]
+        if (marker != '-' && marker != '*' && marker != '•') return false
+        return unindentedLine.length == 1 || isSpaceOrNbsp(unindentedLine[1])
+    }
+
+    private fun isOrderedPrefixOnly(unindentedLine: String): Boolean {
+        var i = 0
+        while (i < unindentedLine.length && unindentedLine[i] in '0'..'9') i++
+        if (i == 0 || i >= unindentedLine.length || unindentedLine[i] != '.') return false
+        return i + 1 == unindentedLine.length ||
+            (i + 2 == unindentedLine.length && isSpaceOrNbsp(unindentedLine[i + 1]))
+    }
+
+    private fun isBlockquotePrefixOnly(fullLineText: String): Boolean {
+        if (fullLineText.length !in 1..2) return false
+        if (fullLineText[0] != '>') return false
+        return fullLineText.length == 1 || isSpaceOrNbsp(fullLineText[1])
+    }
 
     fun isBlockStyle(style: MarkupStyle): Boolean {
         return style in StyleSets.allBlock
@@ -17,30 +124,21 @@ internal object BlockStyleManager {
     fun hasBlockStyle(text: String, selection: TextRange, style: MarkupStyle): Boolean {
         val selStart = minOf(selection.start, selection.end)
         val selEnd = maxOf(selection.start, selection.end)
-
-        val lineStarts = mutableListOf<Int>()
-        var currentStart = text.lastIndexOf('\n', (selStart - 1).coerceAtLeast(0)) + 1
-        if (currentStart == -1) currentStart = 0
-        
-        while (currentStart <= selEnd) {
-            lineStarts.add(currentStart)
-            val nextNewline = text.indexOf('\n', currentStart)
-            if (nextNewline == -1 || nextNewline >= selEnd) break
-            currentStart = nextNewline + 1
-        }
+        val lineStarts = selectedLineStarts(text, selStart, selEnd, excludeTrailingNewlineBoundary = false)
 
         return lineStarts.any { start ->
-            val end = text.indexOf('\n', start).let { if (it == -1) text.length else it }
+            val end = lineEndAt(text, start)
             val lineText = text.substring(start, end)
-            
+            val unindented = lineText.substring(leadingIndentLength(lineText))
+
             when (style) {
-                is MarkupStyle.CheckboxUnchecked -> MarkdownConstants.CHECKBOX_UNCHECKED_REGEX.containsMatchIn(lineText)
-                is MarkupStyle.CheckboxChecked -> MarkdownConstants.CHECKBOX_CHECKED_REGEX.containsMatchIn(lineText)
-                is MarkupStyle.BulletList -> MarkdownConstants.BULLET_LIST_REGEX.containsMatchIn(lineText) &&
-                        !MarkdownConstants.CHECKBOX_UNCHECKED_REGEX.containsMatchIn(lineText) &&
-                        !MarkdownConstants.CHECKBOX_CHECKED_REGEX.containsMatchIn(lineText)
-                is MarkupStyle.OrderedList -> MarkdownConstants.ORDERED_LIST_REGEX.containsMatchIn(lineText)
-                is MarkupStyle.Blockquote -> MarkdownConstants.BLOCKQUOTE_REGEX.containsMatchIn(lineText)
+                is MarkupStyle.CheckboxUnchecked -> matchCheckboxUncheckedPrefixLength(unindented) > 0
+                is MarkupStyle.CheckboxChecked -> matchCheckboxCheckedPrefixLength(unindented) > 0
+                is MarkupStyle.BulletList -> matchBulletPrefixLength(unindented) > 0 &&
+                    matchCheckboxUncheckedPrefixLength(unindented) == 0 &&
+                    matchCheckboxCheckedPrefixLength(unindented) == 0
+                is MarkupStyle.OrderedList -> matchOrderedPrefixLength(unindented) > 0
+                is MarkupStyle.Blockquote -> matchBlockquotePrefixLength(lineText) > 0
                 is MarkupStyle.H1 -> text.startsWith("# ", start)
                 is MarkupStyle.H2 -> text.startsWith("## ", start)
                 is MarkupStyle.H3 -> text.startsWith("### ", start)
@@ -57,42 +155,56 @@ internal object BlockStyleManager {
         val cursor = buffer.selection.start
         if (cursor <= 0) return false
 
-        val lastNewline = bufferText.lastIndexOf('\n', cursor - 1)
-        val lineStart = if (lastNewline == -1) 0 else lastNewline + 1
-        val lineEnd = bufferText.indexOf('\n', lineStart).let { if (it == -1) bufferText.length else it }
+        val lineStart = lineStartAt(bufferText, cursor)
+        val lineEnd = lineEndAt(bufferText, lineStart)
         val fullLineText = bufferText.substring(lineStart, lineEnd)
 
-        val indent = fullLineText.takeWhile { it == ' ' || it == '\t' }
-        val unindentedLine = fullLineText.substring(indent.length)
+        val indentLen = leadingIndentLength(fullLineText)
+        val indent = fullLineText.substring(0, indentLen)
+        val unindentedLine = fullLineText.substring(indentLen)
 
-        val styleCheckIndex = lineStart + indent.length
+        val styleCheckIndex = lineStart + indentLen
 
-        val regexMatch = when {
-            state.isStyleAt(styleCheckIndex, MarkupStyle.CheckboxUnchecked) -> MarkdownConstants.CHECKBOX_UNCHECKED_REGEX.find(unindentedLine)
-            state.isStyleAt(styleCheckIndex, MarkupStyle.CheckboxChecked) -> MarkdownConstants.CHECKBOX_CHECKED_REGEX.find(unindentedLine)
-            state.isStyleAt(styleCheckIndex, MarkupStyle.BulletList) -> MarkdownConstants.BULLET_LIST_REGEX.find(unindentedLine)
-            state.isStyleAt(styleCheckIndex, MarkupStyle.OrderedList) -> MarkdownConstants.ORDERED_LIST_REGEX.find(unindentedLine)
-            state.isStyleAt(styleCheckIndex, MarkupStyle.Blockquote) -> MarkdownConstants.BLOCKQUOTE_REGEX.find(unindentedLine)
-            else -> null
+        if (cursor >= lineEnd) {
+            val fenceInfo = CodeFenceUtils.parseOpening(fullLineText)
+            if (fenceInfo != null && fenceInfo.openingLineEnd == fullLineText.length) {
+                val overlapsExistingFence = state.spans.any { span ->
+                    val passthrough = span.style as? MarkupStyle.Passthrough ?: return@any false
+                    val isClosed = CodeFenceUtils.parseOpening(passthrough.rawMarkdown)?.closingLineStart != null
+                    (isClosed && styleCheckIndex in span.start until span.end) ||
+                        (lineStart > span.start && lineStart <= span.end)
+                }
+                if (!overlapsExistingFence) {
+                    val closingFence = "\n\n${fenceInfo.indent}${fenceInfo.marker}"
+                    buffer.insert(cursor, closingFence)
+                    buffer.selection = TextRange(cursor + 1)
+                    return true
+                }
+            }
         }
 
-        if (regexMatch != null) {
-            val contentGroup = regexMatch.groups[1]
-            val prefixEndOffset = if (contentGroup != null) {
-                val idx = unindentedLine.indexOf(contentGroup.value)
-                if (idx != -1) idx else regexMatch.value.length
-            } else {
-                regexMatch.value.length
-            }
-            if (cursor < lineStart + indent.length + prefixEndOffset) {
-                return false
-            }
+        val prefixEndOffset = when {
+            state.isStyleAt(styleCheckIndex, MarkupStyle.CheckboxUnchecked) ->
+                matchCheckboxUncheckedPrefixLength(unindentedLine)
+            state.isStyleAt(styleCheckIndex, MarkupStyle.CheckboxChecked) ->
+                matchCheckboxCheckedPrefixLength(unindentedLine)
+            state.isStyleAt(styleCheckIndex, MarkupStyle.BulletList) ->
+                matchBulletPrefixLength(unindentedLine)
+            state.isStyleAt(styleCheckIndex, MarkupStyle.OrderedList) ->
+                matchOrderedPrefixLength(unindentedLine)
+            state.isStyleAt(styleCheckIndex, MarkupStyle.Blockquote) ->
+                matchBlockquotePrefixLength(fullLineText)
+            else -> 0
+        }
+
+        if (prefixEndOffset > 0 && cursor < lineStart + indentLen + prefixEndOffset) {
+            return false
         }
 
         return when {
-            (state.isStyleAt(styleCheckIndex, MarkupStyle.CheckboxUnchecked) || state.isStyleAt(styleCheckIndex, MarkupStyle.CheckboxChecked)) -> {
-                val isPrefixOnly = Regex("""^[\-*][ \u00A0]\[[\s\S]\][ \u00A0]?$""").matches(unindentedLine)
-                if (isPrefixOnly) {
+            state.isStyleAt(styleCheckIndex, MarkupStyle.CheckboxUnchecked) ||
+                state.isStyleAt(styleCheckIndex, MarkupStyle.CheckboxChecked) -> {
+                if (isCheckboxPrefixOnly(unindentedLine)) {
                     buffer.replace(lineStart, lineEnd, "")
                 } else {
                     val prefix = if (unindentedLine.startsWith("*")) "* [ ] " else "- [ ] "
@@ -102,14 +214,13 @@ internal object BlockStyleManager {
             }
 
             state.isStyleAt(styleCheckIndex, MarkupStyle.BulletList) -> {
-                val isPrefixOnly = Regex("""^[\-*•][ \u00A0]?$""").matches(unindentedLine)
-                if (isPrefixOnly) {
+                if (isBulletPrefixOnly(unindentedLine)) {
                     buffer.replace(lineStart, lineEnd, "")
                 } else {
                     val prefix = if (unindentedLine.isNotEmpty()) {
                         val firstChar = unindentedLine[0]
                         if (firstChar == '-' || firstChar == '*' || firstChar == '•') {
-                            if (unindentedLine.length >= 2 && (unindentedLine[1] == ' ' || unindentedLine[1] == '\u00A0')) {
+                            if (unindentedLine.length >= 2 && isSpaceOrNbsp(unindentedLine[1])) {
                                 unindentedLine.take(2)
                             } else {
                                 "$firstChar "
@@ -122,11 +233,10 @@ internal object BlockStyleManager {
             }
 
             state.isStyleAt(styleCheckIndex, MarkupStyle.OrderedList) -> {
-                val dotIndex = unindentedLine.indexOf('.')
-                val isPrefixOnly = Regex("""^\d+\.[ \u00A0]?$""").matches(unindentedLine)
-                if (isPrefixOnly) {
+                if (isOrderedPrefixOnly(unindentedLine)) {
                     buffer.replace(lineStart, lineEnd, "")
                 } else {
+                    val dotIndex = unindentedLine.indexOf('.')
                     val currentNumber = if (dotIndex != -1) unindentedLine.substring(0, dotIndex).toIntOrNull() ?: 1 else 1
                     buffer.insert(cursor, "\n$indent${currentNumber + 1}. ")
                 }
@@ -134,8 +244,7 @@ internal object BlockStyleManager {
             }
 
             state.isStyleAt(styleCheckIndex, MarkupStyle.Blockquote) -> {
-                val isPrefixOnly = Regex("""^>[ \u00A0]?$""").matches(fullLineText)
-                if (isPrefixOnly) {
+                if (isBlockquotePrefixOnly(fullLineText)) {
                     buffer.replace(lineStart, lineEnd, "")
                 } else {
                     buffer.insert(cursor, "\n> ")
@@ -166,34 +275,21 @@ internal object BlockStyleManager {
         val selStart = minOf(selection.start, selection.end)
         val selEnd = maxOf(selection.start, selection.end)
         val bufferText = buffer.asCharSequence().toString()
+        val lineStarts = selectedLineStarts(bufferText, selStart, selEnd, excludeTrailingNewlineBoundary = true)
 
-        val lineStarts = mutableListOf<Int>()
-        var currentStart = bufferText.lastIndexOf('\n', (selStart - 1).coerceAtLeast(0)) + 1
-        if (currentStart == -1) currentStart = 0
-        lineStarts.add(currentStart)
-
-        var searchIndex = currentStart
-        while (searchIndex < selEnd) {
-            val nextNewline = bufferText.indexOf('\n', searchIndex)
-            if (nextNewline != -1 && nextNewline < selEnd) {
-                if (nextNewline == selEnd - 1 && selStart != selEnd) break
-                lineStarts.add(nextNewline + 1)
-                searchIndex = nextNewline + 1
-            } else {
-                break
-            }
-        }
-
-        val firstLineEnd = bufferText.indexOf('\n', lineStarts.first()).let { if (it == -1) buffer.length else it }
+        val firstLineEnd = lineEndAt(bufferText, lineStarts.first())
         val firstLineText = bufferText.substring(lineStarts.first(), firstLineEnd)
+        val firstUnindented = firstLineText.substring(leadingIndentLength(firstLineText))
 
         val isRemoving = when (style) {
             is MarkupStyle.CheckboxUnchecked, is MarkupStyle.CheckboxChecked ->
-                MarkdownConstants.CHECKBOX_UNCHECKED_REGEX.containsMatchIn(firstLineText) ||
-                        MarkdownConstants.CHECKBOX_CHECKED_REGEX.containsMatchIn(firstLineText)
-            is MarkupStyle.OrderedList -> MarkdownConstants.ORDERED_LIST_REGEX.containsMatchIn(firstLineText)
-            is MarkupStyle.BulletList -> MarkdownConstants.BULLET_LIST_REGEX.containsMatchIn(firstLineText)
-            is MarkupStyle.Blockquote -> MarkdownConstants.BLOCKQUOTE_REGEX.containsMatchIn(firstLineText)
+                matchCheckboxUncheckedPrefixLength(firstUnindented) > 0 ||
+                    matchCheckboxCheckedPrefixLength(firstUnindented) > 0
+            is MarkupStyle.OrderedList -> matchOrderedPrefixLength(firstUnindented) > 0
+            is MarkupStyle.BulletList -> matchBulletPrefixLength(firstUnindented) > 0 &&
+                matchCheckboxUncheckedPrefixLength(firstUnindented) == 0 &&
+                matchCheckboxCheckedPrefixLength(firstUnindented) == 0
+            is MarkupStyle.Blockquote -> matchBlockquotePrefixLength(firstLineText) > 0
             else -> false
         }
 
@@ -204,30 +300,33 @@ internal object BlockStyleManager {
             val lineEnd = bufferText.indexOf('\n', lineStart).let { if (it == -1) buffer.length else it }
             val lineText = bufferText.substring(lineStart, lineEnd)
 
-            val leadingIndentLen = lineText.takeWhile { it == ' ' || it == '\t' }.length
+            val leadingIndentLen = leadingIndentLength(lineText)
             val unindentedText = lineText.substring(leadingIndentLen)
 
-            var existingPrefixLen = 0
-            if (MarkdownConstants.ORDERED_LIST_REGEX.containsMatchIn(lineText)) {
-                existingPrefixLen = unindentedText.indexOf('.') + 2
-            } else if (MarkdownConstants.CHECKBOX_UNCHECKED_REGEX.containsMatchIn(lineText) || MarkdownConstants.CHECKBOX_CHECKED_REGEX.containsMatchIn(lineText)) {
-                existingPrefixLen = 6
-            } else if (MarkdownConstants.BULLET_LIST_REGEX.containsMatchIn(lineText)) {
-                existingPrefixLen = 2
-            } else if (MarkdownConstants.BLOCKQUOTE_REGEX.containsMatchIn(lineText)) {
-                existingPrefixLen = 2
+            val orderedLen = matchOrderedPrefixLength(unindentedText)
+            val checkboxLen = maxOf(
+                matchCheckboxUncheckedPrefixLength(unindentedText),
+                matchCheckboxCheckedPrefixLength(unindentedText)
+            )
+            val bulletLen = matchBulletPrefixLength(unindentedText)
+            val blockquoteLen = matchBlockquotePrefixLength(lineText)
+
+            val existingPrefixLen = when {
+                orderedLen > 0 -> orderedLen
+                checkboxLen > 0 -> checkboxLen
+                bulletLen > 0 -> bulletLen
+                blockquoteLen > 0 -> blockquoteLen
+                else -> 0
             }
 
             val prefixStart = lineStart + leadingIndentLen
 
             if (isRemoving) {
                 val matchTarget = when (style) {
-                    is MarkupStyle.CheckboxUnchecked, is MarkupStyle.CheckboxChecked ->
-                        MarkdownConstants.CHECKBOX_UNCHECKED_REGEX.containsMatchIn(lineText) ||
-                                MarkdownConstants.CHECKBOX_CHECKED_REGEX.containsMatchIn(lineText)
-                    is MarkupStyle.OrderedList -> MarkdownConstants.ORDERED_LIST_REGEX.containsMatchIn(lineText)
-                    is MarkupStyle.BulletList -> MarkdownConstants.BULLET_LIST_REGEX.containsMatchIn(lineText)
-                    is MarkupStyle.Blockquote -> MarkdownConstants.BLOCKQUOTE_REGEX.containsMatchIn(lineText)
+                    is MarkupStyle.CheckboxUnchecked, is MarkupStyle.CheckboxChecked -> checkboxLen > 0
+                    is MarkupStyle.OrderedList -> orderedLen > 0
+                    is MarkupStyle.BulletList -> bulletLen > 0 && checkboxLen == 0
+                    is MarkupStyle.Blockquote -> blockquoteLen > 0
                     else -> false
                 }
 
@@ -259,18 +358,20 @@ internal object BlockStyleManager {
             val nextNewline = bufferStr.indexOf('\n', currentLineStart)
             val lineEnd = if (nextNewline == -1) buffer.length else nextNewline
             val lineText = bufferStr.substring(currentLineStart, lineEnd)
+            val indentLen = leadingIndentLength(lineText)
+            val indent = lineText.substring(0, indentLen)
+            val unindented = lineText.substring(indentLen)
+            val oldPrefixLen = matchOrderedPrefixLength(unindented)
 
-            if (MarkdownConstants.ORDERED_LIST_REGEX.containsMatchIn(lineText)) {
-                val indent = lineText.takeWhile { it == ' ' || it == '\t' }
-                val unindented = lineText.substring(indent.length)
-                val oldPrefixLen = unindented.indexOf('.') + 2
+            if (oldPrefixLen > 0) {
                 val oldPrefix = unindented.take(oldPrefixLen)
 
+                listCounters.keys.removeAll { it.length > indent.length }
                 val listCounter = (listCounters[indent] ?: 0) + 1
                 listCounters[indent] = listCounter
 
                 val newPrefix = "$listCounter. "
-                val prefixStart = currentLineStart + indent.length
+                val prefixStart = currentLineStart + indentLen
                 if (oldPrefix != newPrefix) {
                     buffer.replace(prefixStart, prefixStart + oldPrefixLen, newPrefix)
                     val diff = newPrefix.length - oldPrefixLen
@@ -280,7 +381,16 @@ internal object BlockStyleManager {
                     currentLineStart = lineEnd + 1
                 }
             } else {
-                listCounters.clear()
+                val isNestedSubList = lineText.isNotEmpty() && indentLen > 0 && (
+                    matchBulletPrefixLength(unindented) > 0 ||
+                        matchCheckboxUncheckedPrefixLength(unindented) > 0 ||
+                        matchCheckboxCheckedPrefixLength(unindented) > 0
+                    )
+                if (isNestedSubList) {
+                    listCounters.keys.removeAll { it.length >= indent.length }
+                } else {
+                    listCounters.clear()
+                }
                 currentLineStart = lineEnd + 1
             }
         }
@@ -296,21 +406,21 @@ internal object BlockStyleManager {
         val bufferText = buffer.asCharSequence()
         if (offset < 0 || offset > bufferText.length) return false to spans
 
-        val lastNewline = bufferText.lastIndexOf('\n', (offset - 1).coerceAtLeast(0))
-        val lineStart = if (lastNewline == -1) 0 else lastNewline + 1
-        val lineEnd = bufferText.indexOf('\n', lineStart).let { if (it == -1) buffer.length else it }
+        val lineStart = lineStartAt(bufferText, offset)
+        val lineEnd = lineEndAt(bufferText, lineStart)
         val lineText = bufferText.substring(lineStart, lineEnd)
 
-        val indentLen = lineText.takeWhile { it == ' ' || it == '\t' }.length
+        val indentLen = leadingIndentLength(lineText)
+        val unindented = lineText.substring(indentLen)
         val prefixStart = lineStart + indentLen
         val isInPrefix = offset >= lineStart && offset <= prefixStart + 6
 
         if (!strictPrefixCheck || isInPrefix) {
-            if (MarkdownConstants.CHECKBOX_UNCHECKED_REGEX.containsMatchIn(lineText)) {
+            if (matchCheckboxUncheckedPrefixLength(unindented) > 0) {
                 buffer.replace(prefixStart, prefixStart + 6, "- [x] ")
                 return true to spans
             }
-            if (MarkdownConstants.CHECKBOX_CHECKED_REGEX.containsMatchIn(lineText)) {
+            if (matchCheckboxCheckedPrefixLength(unindented) > 0) {
                 buffer.replace(prefixStart, prefixStart + 6, "- [ ] ")
                 return true to spans
             }
@@ -323,20 +433,7 @@ internal object BlockStyleManager {
         val selStart = minOf(buffer.selection.start, buffer.selection.end)
         val selEnd = maxOf(buffer.selection.start, buffer.selection.end)
 
-        val lineStarts = mutableListOf<Int>()
-        var currentStart = bufferText.lastIndexOf('\n', (selStart - 1).coerceAtLeast(0)) + 1
-        if (currentStart == -1) currentStart = 0
-        lineStarts.add(currentStart)
-
-        var searchIndex = currentStart
-        while (searchIndex < selEnd) {
-            val nextNewline = bufferText.indexOf('\n', searchIndex)
-            if (nextNewline != -1 && nextNewline < selEnd) {
-                if (nextNewline == selEnd - 1 && selStart != selEnd) break
-                lineStarts.add(nextNewline + 1)
-                searchIndex = nextNewline + 1
-            } else break
-        }
+        val lineStarts = selectedLineStarts(bufferText, selStart, selEnd, excludeTrailingNewlineBoundary = true)
 
         val indentString = " ".repeat(indentSpaces.coerceAtLeast(1))
 
@@ -345,7 +442,7 @@ internal object BlockStyleManager {
         for (start in lineStarts.reversed()) {
             val lineEnd = bufferText.indexOf('\n', start).let { if (it == -1) buffer.length else it }
             val lineText = bufferText.substring(start, lineEnd)
-            val indentLen = lineText.takeWhile { it == ' ' || it == '\t' }.length
+            val indentLen = leadingIndentLength(lineText)
 
             if (!isShift) {
                 buffer.insert(start, indentString)

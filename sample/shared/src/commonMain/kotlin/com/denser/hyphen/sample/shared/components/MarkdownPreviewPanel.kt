@@ -14,8 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -29,16 +27,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.denser.hyphen.sample.shared.VerticalScrollbarSlot
+import com.denser.hyphen.sample.shared.copyPlainText
 import hyphen.sample.shared.generated.resources.Res
 import hyphen.sample.shared.generated.resources.content_copy_24dp
 import hyphen.sample.shared.generated.resources.terminal_24dp
+import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource
 
 @Composable
@@ -48,7 +47,8 @@ fun MarkdownPreviewPanel(
     verticalScrollbar: VerticalScrollbarSlot? = null,
 ) {
     val scrollState = rememberScrollState()
-    val clipboardManager = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
     val lines = markdown.lines()
 
     Column(
@@ -90,7 +90,7 @@ fun MarkdownPreviewPanel(
 
                 IconButton(
                     onClick = {
-                        clipboardManager.setText(AnnotatedString(markdown))
+                        scope.launch { copyPlainText(clipboard, markdown) }
                     },
                     modifier = Modifier.size(28.dp),
                 ) {

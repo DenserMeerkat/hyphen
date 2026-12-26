@@ -1,90 +1,28 @@
 package com.denser.hyphen.sample.shared
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandHorizontally
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkHorizontally
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsFocusedAsState
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.consumeWindowInsets
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.*
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.TextFieldDefaults
-import androidx.compose.material3.TextFieldLabelPosition
-import androidx.compose.material3.VerticalDivider
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.*
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.denser.hyphen.model.MarkupStyle
-import com.denser.hyphen.sample.shared.components.EditorConfigPanel
-import com.denser.hyphen.sample.shared.components.MarkdownPreviewPanel
-import com.denser.hyphen.sample.shared.components.PlaygroundTopBar
-import com.denser.hyphen.sample.shared.components.SampleMentionDropdown
-import com.denser.hyphen.sample.shared.components.SampleMentionHoverCard
-import com.denser.hyphen.sample.shared.components.SampleTriggerPopup
-import com.denser.hyphen.sample.shared.components.StateInspectorPanel
-import com.denser.hyphen.sample.shared.components.StyleConfigPanel
-import com.denser.hyphen.sample.shared.components.SuggestionsBottomBar
+import androidx.compose.ui.unit.*
+import com.denser.hyphen.model.SpanInputDevice
+import com.denser.hyphen.sample.shared.components.*
 import com.denser.hyphen.state.HyphenTextState
 import com.denser.hyphen.ui.HyphenBasicTextEditor
+import com.denser.hyphen.ui.interaction.*
+import com.denser.hyphen.ui.link.HyphenLinkActions
 import com.denser.hyphen.ui.material3.HyphenTextField
-import com.denser.hyphen.ui.mention.HyphenMentionConfig
-import hyphen.sample.shared.generated.resources.Res
-import hyphen.sample.shared.generated.resources.bug_report_24dp
-import hyphen.sample.shared.generated.resources.markdown_24dp
-import hyphen.sample.shared.generated.resources.palette_24dp
-import hyphen.sample.shared.generated.resources.terminal_24dp
-import hyphen.sample.shared.generated.resources.tune_24dp
+import hyphen.sample.shared.generated.resources.*
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource
 
@@ -98,6 +36,7 @@ fun PlaygroundScaffold(
     hyphenState: HyphenTextState,
     isDarkTheme: Boolean,
     onToggleTheme: () -> Unit,
+    onSelectLanguage: (AppLanguage) -> Unit,
     onSave: () -> Unit,
     onReload: () -> Unit,
     onReset: () -> Unit,
@@ -114,7 +53,6 @@ fun PlaygroundScaffold(
                     state = hyphenState,
                     playgroundState = playgroundState,
                     isDarkTheme = isDarkTheme,
-                    isWide = isWide,
                     onToggleTheme = onToggleTheme,
                     onSave = onSave,
                     onReload = onReload,
@@ -123,7 +61,9 @@ fun PlaygroundScaffold(
             },
             bottomBar = {
                 Column(modifier = Modifier.imePadding()) {
-                    if (hyphenState.activeTrigger != null) {
+                    val showInlinePopup = !isAndroid && playgroundState.showSuggestionsPopup
+                    val isEditorVisible = isWide || playgroundState.activeMobileTab == MobileTab.Editor
+                    if (hyphenState.activeTrigger != null && isEditorVisible && !showInlinePopup) {
                         SuggestionsBottomBar(
                             state = hyphenState,
                             modifier = Modifier.fillMaxWidth(),
@@ -146,6 +86,8 @@ fun PlaygroundScaffold(
                     IdePlatformLayout(
                         playgroundState = playgroundState,
                         hyphenState = hyphenState,
+                        isDarkTheme = isDarkTheme,
+                        onSelectLanguage = onSelectLanguage,
                         snackbarHostState = snackbarHostState,
                         verticalScrollbar = verticalScrollbar,
                         isAndroid = isAndroid,
@@ -154,6 +96,8 @@ fun PlaygroundScaffold(
                     MobileLayout(
                         playgroundState = playgroundState,
                         hyphenState = hyphenState,
+                        isDarkTheme = isDarkTheme,
+                        onSelectLanguage = onSelectLanguage,
                         snackbarHostState = snackbarHostState,
                         verticalScrollbar = verticalScrollbar,
                         isAndroid = isAndroid,
@@ -172,6 +116,8 @@ fun PlaygroundScaffold(
 private fun IdePlatformLayout(
     playgroundState: PlaygroundState,
     hyphenState: HyphenTextState,
+    isDarkTheme: Boolean,
+    onSelectLanguage: (AppLanguage) -> Unit,
     snackbarHostState: SnackbarHostState,
     verticalScrollbar: VerticalScrollbarSlot?,
     isAndroid: Boolean,
@@ -185,6 +131,7 @@ private fun IdePlatformLayout(
                     modifier = Modifier.fillMaxSize(),
                     playgroundState = playgroundState,
                     hyphenState = hyphenState,
+                    isDarkTheme = isDarkTheme,
                     snackbarHostState = snackbarHostState,
                     verticalScrollbar = verticalScrollbar,
                     isAndroid = isAndroid,
@@ -242,6 +189,8 @@ private fun IdePlatformLayout(
 
                         LeftToolWindow.EditorConfig -> EditorConfigPanel(
                             state = playgroundState,
+                            isAndroid = isAndroid,
+                            onSelectLanguage = onSelectLanguage,
                             modifier = Modifier.fillMaxSize(),
                             verticalScrollbar = verticalScrollbar,
                         )
@@ -377,11 +326,12 @@ private fun PlaygroundEditorArea(
     modifier: Modifier,
     playgroundState: PlaygroundState,
     hyphenState: HyphenTextState,
+    isDarkTheme: Boolean,
     snackbarHostState: SnackbarHostState,
     verticalScrollbar: VerticalScrollbarSlot?,
     isAndroid: Boolean,
 ) {
-    val styleConfig by remember { derivedStateOf { playgroundState.buildStyleConfig() } }
+    val styleConfig by remember(isDarkTheme) { derivedStateOf { playgroundState.buildStyleConfig(isDarkTheme) } }
     val scope = rememberCoroutineScope()
     val editorScrollState = rememberScrollState()
 
@@ -395,19 +345,75 @@ private fun PlaygroundEditorArea(
         SolidColor(MaterialTheme.colorScheme.onSurface)
     }
 
-    val mentionConfig = remember(snackbarHostState) {
-        HyphenMentionConfig(
-            onMentionClick = { mention ->
-                scope.launch {
-                    snackbarHostState.showSnackbar("Clicked: ${mention.display}")
-                }
-            },
-            dropdownContent = { span, offset, onDismiss ->
-                val mention = span.style as? MarkupStyle.Mention
-                if (mention != null) SampleMentionDropdown(mention, offset, onDismiss)
-            },
-            hoverCardContent = { mention -> SampleMentionHoverCard(mention) },
-        )
+    var sheetLink by remember(hyphenState) { mutableStateOf<HyphenLinkScope?>(null) }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    LaunchedEffect(hyphenState.spans.toList(), playgroundState.isEnabled) {
+        if (sheetLink != null && (!playgroundState.isEnabled || sheetLink!!.span !in hyphenState.spans)) {
+            sheetLink = null
+        }
+    }
+
+    fun hideLinkSheet() {
+        scope.launch { sheetState.hide() }.invokeOnCompletion {
+            if (!sheetState.isVisible) sheetLink = null
+        }
+    }
+
+    val interactions = remember(snackbarHostState, hyphenState, playgroundState.showCodeLineCountFooter) {
+        hyphenInteractions {
+            links = links.copy(
+                onTap = { link ->
+                    if (link.inputDevice == SpanInputDevice.Touch) {
+                        sheetLink = link
+                        true
+                    } else {
+                        false
+                    }
+                },
+                onLongPress = { link ->
+                    if (link.inputDevice == SpanInputDevice.Touch) {
+                        sheetLink = link
+                        true
+                    } else {
+                        false
+                    }
+                },
+            )
+            mentions = mentions.copy(
+                onTap = { mention ->
+                    scope.launch {
+                        snackbarHostState.showSnackbar("Tapped ${mention.scheme}: ${mention.displayText} (id=${mention.id})")
+                    }
+                    mention.isReadOnly
+                },
+                overlayContent = { mention ->
+                    SampleMentionDropdown(
+                        mention = mention,
+                        onCopyId = { copiedId ->
+                            scope.launch {
+                                snackbarHostState.showSnackbar("Copied ID: $copiedId")
+                            }
+                        },
+                    )
+                },
+                hoverContent = { mention -> SampleMentionHoverCard(mention.style) },
+            )
+            inlineCode = inlineCode.copy(
+                onLongPress = { code ->
+                    code.copyCode()
+                    scope.launch {
+                        snackbarHostState.showSnackbar("Copied code: ${code.code}")
+                    }
+                    true
+                },
+            )
+            codeBlock = codeBlock.copy(
+                footerStart = if (playgroundState.showCodeLineCountFooter) {
+                    { s -> Text("${s.lineCount} lines", fontSize = 11.sp, color = s.textColor) }
+                } else null,
+            )
+        }
     }
 
     val triggerPopup: @Composable (com.denser.hyphen.model.TriggerState) -> Unit = { trigger ->
@@ -428,7 +434,7 @@ private fun PlaygroundEditorArea(
                         readOnly = playgroundState.isReadOnly,
                         textStyle = textStyle,
                         styleConfig = styleConfig,
-                        mentionConfig = mentionConfig,
+                        interactions = interactions,
                         triggerPopup = triggerPopup,
                         showDefaultSuggestionsPopup = !isAndroid && playgroundState.showSuggestionsPopup,
                         scrollState = editorScrollState,
@@ -452,7 +458,7 @@ private fun PlaygroundEditorArea(
                         readOnly = playgroundState.isReadOnly,
                         textStyle = textStyle,
                         styleConfig = styleConfig,
-                        mentionConfig = mentionConfig,
+                        interactions = interactions,
                         triggerPopup = triggerPopup,
                         showDefaultSuggestionsPopup = !isAndroid && playgroundState.showSuggestionsPopup,
                         scrollState = editorScrollState,
@@ -498,6 +504,23 @@ private fun PlaygroundEditorArea(
                 .padding(vertical = 4.dp, horizontal = 2.dp),
         )
     }
+
+    val activeSheetLink = sheetLink
+    if (activeSheetLink != null) {
+        ModalBottomSheet(
+            onDismissRequest = { sheetLink = null },
+            sheetState = sheetState,
+        ) {
+            HyphenLinkActions(
+                scope = activeSheetLink,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(bottom = 12.dp),
+                onDismiss = ::hideLinkSheet,
+            )
+        }
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -508,6 +531,8 @@ private fun PlaygroundEditorArea(
 private fun MobileLayout(
     playgroundState: PlaygroundState,
     hyphenState: HyphenTextState,
+    isDarkTheme: Boolean,
+    onSelectLanguage: (AppLanguage) -> Unit,
     snackbarHostState: SnackbarHostState,
     verticalScrollbar: VerticalScrollbarSlot?,
     isAndroid: Boolean,
@@ -524,6 +549,7 @@ private fun MobileLayout(
                 modifier = Modifier.fillMaxSize(),
                 playgroundState = playgroundState,
                 hyphenState = hyphenState,
+                isDarkTheme = isDarkTheme,
                 snackbarHostState = snackbarHostState,
                 verticalScrollbar = verticalScrollbar,
                 isAndroid = isAndroid,
@@ -537,6 +563,8 @@ private fun MobileLayout(
 
             MobileTab.Config -> EditorConfigPanel(
                 state = playgroundState,
+                isAndroid = isAndroid,
+                onSelectLanguage = onSelectLanguage,
                 modifier = Modifier.fillMaxSize(),
                 verticalScrollbar = verticalScrollbar,
             )

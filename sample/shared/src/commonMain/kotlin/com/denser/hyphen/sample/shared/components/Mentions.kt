@@ -1,16 +1,18 @@
 package com.denser.hyphen.sample.shared.components
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -19,12 +21,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import com.denser.hyphen.model.MarkupStyle
+import com.denser.hyphen.ui.interaction.HyphenMentionScope
+import com.denser.hyphen.ui.interaction.HyphenSpanPopover
+import org.jetbrains.compose.resources.DrawableResource
 import hyphen.sample.shared.generated.resources.Res
 import hyphen.sample.shared.generated.resources.bolt_24dp
 import hyphen.sample.shared.generated.resources.content_copy_24dp
@@ -39,104 +41,84 @@ import org.jetbrains.compose.resources.painterResource
 
 @Composable
 fun SampleMentionDropdown(
-    mention: MarkupStyle.Mention,
-    offset: Offset,
-    onDismiss: () -> Unit
+    mention: HyphenMentionScope,
+    onCopyId: ((String) -> Unit)? = null,
 ) {
-    val density = LocalDensity.current
-    val dpOffset = with(density) { DpOffset(offset.x.toDp(), offset.y.toDp() + 8.dp) }
-
-    DropdownMenu(
-        expanded = true,
-        onDismissRequest = onDismiss,
-        offset = dpOffset,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shape = MaterialTheme.shapes.medium,
-        shadowElevation = 4.dp,
+    HyphenSpanPopover(
+        onDismiss = { mention.dismiss() },
+        focusable = true,
     ) {
-        Box(modifier = Modifier.padding(12.dp).widthIn(max = 240.dp)) {
-            Text(
-                text = "${mention.scheme.replaceFirstChar { it.uppercase() }}: ${mention.display}",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary
-            )
-        }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shape = MaterialTheme.shapes.medium,
+            tonalElevation = 4.dp,
+            shadowElevation = 6.dp,
+            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.widthIn(min = 190.dp, max = 250.dp),
+        ) {
+            Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                    Text(
+                        text = "${mention.scheme.replaceFirstChar { it.uppercase() }}: ${mention.displayText}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-        when (mention.scheme) {
-            "user" -> {
-                DropdownMenuItem(
-                    text = { Text("View Profile") },
-                    onClick = { onDismiss() },
-                    leadingIcon = {
-                        Icon(
-                            painterResource(Res.drawable.person_24dp),
-                            contentDescription = null,
-                            modifier = Modifier.size(20.dp)
-                        )
+                when (mention.scheme) {
+                    "user" -> {
+                        MentionMenuRow("View Profile", Res.drawable.person_24dp) { mention.dismiss() }
+                        MentionMenuRow("Send Message", Res.drawable.mail_24dp) { mention.dismiss() }
                     }
-                )
-                DropdownMenuItem(
-                    text = { Text("Send Message") },
-                    onClick = { onDismiss() },
-                    leadingIcon = {
-                        Icon(
-                            painterResource(Res.drawable.mail_24dp),
-                            contentDescription = null,
-                            modifier = Modifier.size(20.dp)
-                        )
+                    "tag" -> {
+                        MentionMenuRow("Search ${mention.displayText}", Res.drawable.search_24dp) { mention.dismiss() }
+                        MentionMenuRow("Follow Tag", Res.drawable.notifications_24dp) { mention.dismiss() }
                     }
-                )
-            }
-            "tag" -> {
-                DropdownMenuItem(
-                    text = { Text("Search ${mention.display}") },
-                    onClick = { onDismiss() },
-                    leadingIcon = {
-                        Icon(
-                            painterResource(Res.drawable.search_24dp),
-                            contentDescription = null,
-                            modifier = Modifier.size(20.dp)
-                        )
+                    "var" -> {
+                        MentionMenuRow("Refresh Value", Res.drawable.refresh_24dp) { mention.dismiss() }
                     }
-                )
-                DropdownMenuItem(
-                    text = { Text("Follow Tag") },
-                    onClick = { onDismiss() },
-                    leadingIcon = {
-                        Icon(
-                            painterResource(Res.drawable.notifications_24dp),
-                            contentDescription = null,
-                            modifier = Modifier.size(20.dp)
-                        )
+                }
+
+                MentionMenuRow("Copy ID", Res.drawable.content_copy_24dp) {
+                    mention.copyId()
+                    onCopyId?.invoke(mention.id)
+                    mention.dismiss()
+                }
+                if (!mention.isReadOnly) {
+                    MentionMenuRow("Remove Mention", Res.drawable.restore_page_24dp) {
+                        mention.delete()
                     }
-                )
-            }
-            "var" -> {
-                DropdownMenuItem(
-                    text = { Text("Refresh Value") },
-                    onClick = { onDismiss() },
-                    leadingIcon = {
-                        Icon(
-                            painterResource(Res.drawable.refresh_24dp),
-                            contentDescription = null,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                )
+                }
             }
         }
+    }
+}
 
-        DropdownMenuItem(
-            text = { Text("Copy ID") },
-            onClick = { onDismiss() },
-            leadingIcon = {
-                Icon(
-                    painterResource(Res.drawable.content_copy_24dp),
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
+@Composable
+private fun MentionMenuRow(
+    label: String,
+    icon: DrawableResource,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Icon(
+            painterResource(icon),
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
         )
     }
 }

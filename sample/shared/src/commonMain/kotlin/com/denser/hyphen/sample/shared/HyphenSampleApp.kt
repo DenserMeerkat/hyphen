@@ -122,6 +122,12 @@ fun HyphenSampleApp(
         }
     }
 
+    val onSelectLanguage: (AppLanguage) -> Unit = { lang ->
+        playgroundState.currentLanguage = lang
+        playgroundState.isRtl = lang == AppLanguage.Arabic
+        hyphenState.setMarkdown(if (lang == AppLanguage.Arabic) DEMO_TEXT_ARABIC else DEMO_TEXT)
+    }
+
     // ── Theme + scaffold ──────────────────────────────────────────────────
     MaterialTheme(
         colorScheme = if (isDarkTheme) darkColorScheme() else lightColorScheme(),
@@ -131,6 +137,7 @@ fun HyphenSampleApp(
             hyphenState = hyphenState,
             isDarkTheme = isDarkTheme,
             onToggleTheme = { isDarkTheme = !isDarkTheme },
+            onSelectLanguage = onSelectLanguage,
             onSave = onSave,
             onReload = onReload,
             onReset = onReset,
@@ -151,9 +158,17 @@ private val DEMO_TEXT = """
     ### Heading 3
     **H1-H6 supported**
     
-    This is a paragraph with **Bold**, *Italic*, __Underline__, ~~Strikethrough~~, ==Highlight==, `Inline Code`, and [Links](https://github.com/densermeerkat/hyphen).
+    This is a paragraph with **Bold**, *Italic*, <u>Underline</u>, ~~Strikethrough~~, ==Highlight==, `Inline Code`, and [Links](https://github.com/densermeerkat/hyphen).
 
     > This is a blockquote. Nested text can also be **bold** inside quotes.
+
+    ---
+
+    ```kotlin
+    fun greet(name: String) {
+        println("Hello, ${'$'}name!")
+    }
+    ```
 
     - Bullet point 1
     - Bullet point 2
@@ -173,9 +188,15 @@ private val DEMO_TEXT_ARABIC = """
     ### عنوان 3
     **العناوين مدعومة من H1 إلى H6**
 
-    هذه فقرة تحتوي على **خط عريض**، *خط مائل*، __تحته خط__، ~~مشطوب~~، ==تمييز==، `كود برمجي`، و [روابط](https://github.com/densermeerkat/hyphen).
+    هذه فقرة تحتوي على **خط عريض**، *خط مائل*، <u>تحته خط</u>، ~~مشطوب~~، ==تمييز==، `كود برمجي`، و [روابط](https://github.com/densermeerkat/hyphen).
 
     > هذا اقتباس. يمكن أيضاً كتابة نص **عريض** داخل الاقتباسات.
+
+    ---
+
+    ```kotlin
+    fun greet(name: String) = "مرحباً ${'$'}name"
+    ```
 
     - عنصر قائمة 1
     - عنصر قائمة 2

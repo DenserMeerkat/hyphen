@@ -6,6 +6,7 @@ import com.denser.hyphen.model.TriggerConfig
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.test.Test
 
@@ -653,12 +654,31 @@ class HyphenTextStateTest {
 
     @Test
     fun `completing inline markdown shifts block styles below it`() {
-        val state = HyphenTextState("**b*\n> two")
+        val state = HyphenTextState("==b=\n> two")
 
-        state.typeAt(4, "*")
+        state.typeAt(4, "=")
 
         assertEquals("b\n> two", state.text)
         assertEquals(listOf("> two"), state.styledText(MarkupStyle.Blockquote))
+    }
+
+    @Test
+    fun `typing double and triple emphasis markers character by character resolves to bold and bold-italic`() {
+        val boldState = HyphenTextState("")
+        for (ch in "**bold**") {
+            boldState.typeAt(boldState.text.length, ch.toString())
+        }
+        assertEquals("bold", boldState.text)
+        assertEquals(listOf("bold"), boldState.styledText(MarkupStyle.Bold))
+        assertTrue(boldState.spans.none { it.style == MarkupStyle.Italic })
+
+        val bothState = HyphenTextState("")
+        for (ch in "***both***") {
+            bothState.typeAt(bothState.text.length, ch.toString())
+        }
+        assertEquals("both", bothState.text)
+        assertEquals(listOf("both"), bothState.styledText(MarkupStyle.Bold))
+        assertEquals(listOf("both"), bothState.styledText(MarkupStyle.Italic))
     }
 
     @Test
@@ -669,5 +689,218 @@ class HyphenTextStateTest {
 
         assertEquals("> one\n>two", state.text)
         assertEquals(listOf("> one"), state.styledText(MarkupStyle.Blockquote))
+    }
+
+    @Test
+    fun `typing new markdown on a line preserves existing inline spans on the same line`() {
+        val state = HyphenTextState("**Hello** ")
+        assertEquals("Hello ", state.text)
+        assertEquals(listOf("Hello"), state.styledText(MarkupStyle.Bold))
+
+        val input = "*world*"
+        for (ch in input) {
+            state.typeAt(state.text.length, ch.toString())
+        }
+
+        assertEquals("Hello world", state.text)
+        assertEquals(listOf("Hello"), state.styledText(MarkupStyle.Bold))
+        assertEquals(listOf("world"), state.styledText(MarkupStyle.Italic))
+    }
+
+    @Test
+    fun `crlf line endings normalize cleanly on setMarkdown`() {
+        val state = HyphenTextState("# Title\r\n> Quote\r\n**Bold**")
+        assertEquals("Title\n> Quote\nBold", state.text)
+        assertEquals(listOf("Title"), state.styledText(MarkupStyle.H1))
+        assertEquals(listOf("> Quote"), state.styledText(MarkupStyle.Blockquote))
+        assertEquals(listOf("Bold"), state.styledText(MarkupStyle.Bold))
+    }
+
+    @Test
+    fun `typing a bare url character by character produces a single link span`() {
+        val state = HyphenTextState("")
+        for (ch in "https://example.com") {
+            state.typeAt(state.text.length, ch.toString())
+        }
+
+        val links = state.spans.filter { it.style is MarkupStyle.Link }
+        assertEquals(1, links.size)
+        assertEquals(0, links[0].start)
+        assertEquals(19, links[0].end)
+        assertEquals("https://example.com", (links[0].style as MarkupStyle.Link).url)
+    }
+
+    @Test
+    fun `typing heading prefix before existing bold does not produce out of bounds spans`() {
+        val state = HyphenTextState("**Bold**")
+        assertEquals("Bold", state.text)
+
+        state.typeAt(0, "#")
+        state.typeAt(1, " ")
+
+        assertEquals("Bold", state.text)
+        val bold = state.spans.find { it.style == MarkupStyle.Bold }
+        val h1 = state.spans.find { it.style == MarkupStyle.H1 }
+        assertNotNull(bold)
+        assertNotNull(h1)
+        assertEquals(0, bold.start)
+        assertEquals(4, bold.end)
+        assertEquals(0, h1.start)
+        assertEquals(4, h1.end)
+    }
+
+    @Test
+    fun `wrapping bold text in backticks strips conflicting bold inside inline code`() {
+        val state = HyphenTextState("**word**")
+        assertEquals("word", state.text)
+
+        state.typeAt(0, "`")
+        state.typeAt(state.text.length, "`")
+
+        assertEquals("word", state.text)
+        assertEquals(listOf("word"), state.styledText(MarkupStyle.InlineCode))
+        assertTrue(state.spans.none { it.style == MarkupStyle.Bold })
+    }
+
+    @Test
+    fun `opening, editing, and closing a fenced code block updates passthrough cleanly`() {
+        val state = HyphenTextState("```\ncode\n\nmore")
+        assertEquals(1, state.spans.count { it.style is MarkupStyle.Passthrough })
+
+        state.typeAt(state.text.length, "\n```\n**Bold**")
+        val passthroughs = state.spans.filter { it.style is MarkupStyle.Passthrough }
+        assertEquals(1, passthroughs.size)
+        assertEquals("```\ncode\n\nmore\n```", (passthroughs[0].style as MarkupStyle.Passthrough).rawMarkdown)
+        assertEquals(listOf("Bold"), state.styledText(MarkupStyle.Bold))
+    }
+
+    @Test
+    fun `scoped parsing works with trigger configs enabled`() {
+        val state = HyphenTextState("**Hi** ", listOf(TriggerConfig("@", "user")))
+        state.typeAt(state.text.length, "<u>u</u>")
+
+        assertEquals("Hi u", state.text)
+        assertEquals(listOf("Hi"), state.styledText(MarkupStyle.Bold))
+        assertEquals(listOf("u"), state.styledText(MarkupStyle.Underline))
+    }
+
+    @Test
+    fun `insertMention creates mention span, skips trigger activation, and supports undo`() {
+        val state = HyphenTextState("Hello ", listOf(TriggerConfig("@", "user")))
+        state.select(6)
+        state.insertMention("@Alice", "user", "123")
+
+        assertEquals("Hello @Alice", state.text)
+        assertNull(state.activeTrigger)
+        val mention = state.spans.find { it.style is MarkupStyle.Mention }?.style as? MarkupStyle.Mention
+        assertEquals("123", mention?.id)
+        assertEquals("Hello [@Alice](user:123)", state.toMarkdown())
+
+        state.undo()
+        assertEquals("Hello ", state.text)
+        assertTrue(state.spans.none { it.style is MarkupStyle.Mention })
+    }
+
+    @Test
+    fun `clearAllStyles preserves blocks mentions and passthrough spans`() {
+        val state = HyphenTextState(
+            "> **Quote** [@Alice](user:1)\n\n```\ncode\n```",
+            listOf(TriggerConfig("@", "user")),
+        )
+        state.select(0, state.text.length)
+        state.clearAllStyles()
+
+        assertTrue(state.spans.none { it.style == MarkupStyle.Bold })
+        assertEquals(1, state.spans.count { it.style is MarkupStyle.Blockquote })
+        assertEquals(1, state.spans.count { it.style is MarkupStyle.Mention })
+        assertEquals(1, state.spans.count { it.style is MarkupStyle.Passthrough })
+    }
+
+    @Test
+    fun `updateLink drops stale internal inline formatting when shortened`() {
+        val state = HyphenTextState("See [**here**](https://a.com)")
+        val link = state.spans.first { it.style is MarkupStyle.Link }
+        state.updateLink(link, "x", "https://b.com")
+
+        assertEquals("See x", state.text)
+        val updatedLink = state.spans.first { it.style is MarkupStyle.Link }
+        assertEquals(4, updatedLink.start)
+        assertEquals(5, updatedLink.end)
+        assertTrue(state.spans.none { it.end > state.text.length })
+        assertTrue(state.spans.none { it.style == MarkupStyle.Bold })
+    }
+
+    @Test
+    fun `mid-document typing creates word-boundary undo snapshot on space`() {
+        val state = HyphenTextState("start end")
+        state.typeAt(5, "x")
+        state.typeAt(6, "y")
+        state.typeAt(7, " ")
+
+        assertEquals("startxy  end", state.text)
+        state.undo()
+        assertEquals("startxy end", state.text)
+    }
+
+    @Test
+    fun `undo dismisses activeTrigger and activeLinkForEditing`() {
+        val state = HyphenTextState("See link", listOf(TriggerConfig("@", "user")))
+        state.select(4, 8)
+        state.toggleLink()
+        state.typeAt(state.text.length, " @al")
+
+        assertNotNull(state.activeLinkForEditing)
+        assertNotNull(state.activeTrigger)
+
+        state.undo()
+        assertNull(state.activeTrigger)
+        assertNull(state.activeLinkForEditing)
+    }
+
+    @Test
+    fun `collapsed inline toggleStyle and no-op toggleCheckbox preserve redo stack`() {
+        val state = HyphenTextState("plain line")
+        state.select(0, 5)
+        state.toggleStyle(MarkupStyle.Bold)
+        state.undo()
+        assertTrue(state.canRedo)
+
+        state.textFieldState.edit { selection = TextRange(2) }
+        state.updateSelection(TextRange(2))
+        state.toggleStyle(MarkupStyle.Italic)
+        assertTrue(state.canRedo)
+        assertEquals(true, state.pendingOverrides[MarkupStyle.Italic])
+
+        state.toggleCheckbox(0)
+        assertTrue(state.canRedo)
+    }
+
+    @Test
+    fun `editing inside closed code fence body updates passthrough rawMarkdown and toMarkdown`() {
+        val doc = "Intro\n```kotlin\nval x = 1\n```\nOutro"
+        val state = HyphenTextState(doc)
+        val insertPos = state.text.indexOf("1") + 1
+        state.typeAt(insertPos, "0")
+
+        val expected = "Intro\n```kotlin\nval x = 10\n```\nOutro"
+        assertEquals(expected, state.text)
+        assertEquals(expected, state.toMarkdown())
+        val fence = state.spans.single { it.style is MarkupStyle.Passthrough }
+        assertEquals("```kotlin\nval x = 10\n```", (fence.style as MarkupStyle.Passthrough).rawMarkdown)
+    }
+
+    @Test
+    fun `typing on arrow prose and inside single-line blockquote preserves formatting`() {
+        val doc = "Route a -> b quickly\n\n> Quoted **bold** text"
+        val state = HyphenTextState(doc)
+        state.typeAt(doc.indexOf("quickly") + 7, "!")
+        assertTrue(state.spans.any { it.style == MarkupStyle.Blockquote })
+        assertTrue(state.spans.any { it.style == MarkupStyle.Bold })
+
+        val boldEnd = state.text.indexOf("text") + 4
+        state.typeAt(boldEnd, "!")
+        assertEquals("Route a -> b quickly!\n\n> Quoted bold text!", state.text)
+        assertTrue(state.spans.any { it.style == MarkupStyle.Blockquote })
+        assertTrue(state.spans.any { it.style == MarkupStyle.Bold })
     }
 }

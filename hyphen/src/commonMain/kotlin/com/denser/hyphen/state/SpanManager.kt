@@ -52,9 +52,21 @@ internal object SpanManager {
             .map { Triple(it.style::class, it.start, it.end) }
             .toHashSet()
 
+        val replaceableNewRanges = markdown.filter {
+            it.style is MarkupStyle.Link ||
+                it.style is MarkupStyle.InlineCode ||
+                it.style is MarkupStyle.Passthrough
+        }
+
         val keptExisting = existing.filter { span ->
             if (BlockStyleManager.isBlockStyle(span.style)) return@filter false
-            Triple(span.style::class, span.start, span.end) !in inlineMarkdownKeys
+            if (Triple(span.style::class, span.start, span.end) in inlineMarkdownKeys) return@filter false
+            val replacedByOverlap = replaceableNewRanges.any { newer ->
+                newer.style::class == span.style::class &&
+                    span.start < newer.end &&
+                    newer.start < span.end
+            }
+            !replacedByOverlap
         }
         return keptExisting + markdown
     }
@@ -103,18 +115,16 @@ internal object SpanManager {
         end: Int
     ): List<MarkupStyleRange> {
         val fullyEncloses = currentSpans.any { it.style == style && it.start <= start && it.end >= end }
-        val newSpans = currentSpans.toMutableList()
-
-        if (fullyEncloses) {
-            val overlaps = newSpans.filter { it.style == style && it.start < end && it.end > start }
-            newSpans.removeAll(overlaps)
-
-            overlaps.forEach { span ->
-                if (span.start < start) newSpans.add(MarkupStyleRange(style, span.start, start))
-                if (span.end > end) newSpans.add(MarkupStyleRange(style, end, span.end))
+        val newSpans = if (fullyEncloses) {
+            currentSpans.flatMap { span ->
+                if (span.style == style && span.start < end && span.end > start) {
+                    subtractRange(span, start, end)
+                } else {
+                    listOf(span)
+                }
             }
         } else {
-            newSpans.add(MarkupStyleRange(style, start, end))
+            currentSpans + MarkupStyleRange(style, start, end)
         }
         return consolidateSpans(newSpans)
     }
@@ -125,23 +135,41 @@ internal object SpanManager {
         changeOrigin: Int,
         insertEnd: Int
     ): List<MarkupStyleRange> {
-        val newSpans = currentSpans.toMutableList()
-
-        activeStyles.forEach { style ->
-            newSpans.add(MarkupStyleRange(style, changeOrigin, insertEnd))
-        }
-
-        val inactiveStyles = StyleSets.allInline.filter { it !in activeStyles }
-
-        inactiveStyles.forEach { style ->
-            val overlaps = newSpans.filter { it.style == style && it.start < insertEnd && it.end > changeOrigin }
-            newSpans.removeAll(overlaps)
-            overlaps.forEach { span ->
-                if (span.start < changeOrigin) newSpans.add(MarkupStyleRange(style, span.start, changeOrigin))
-                if (span.end > insertEnd) newSpans.add(MarkupStyleRange(style, insertEnd, span.end))
+        val inactiveStyles = StyleSets.allInline.filter { it !in activeStyles }.toHashSet()
+        val updated = currentSpans.flatMap { span ->
+            if (span.style in inactiveStyles && span.start < insertEnd && span.end > changeOrigin) {
+                subtractRange(span, changeOrigin, insertEnd)
+            } else {
+                listOf(span)
             }
         }
-        return newSpans
+        return updated + activeStyles.map { MarkupStyleRange(it, changeOrigin, insertEnd) }
+    }
+
+    fun subtractRange(span: MarkupStyleRange, start: Int, end: Int): List<MarkupStyleRange> = when {
+        span.end <= start || span.start >= end -> listOf(span)
+        span.start >= start && span.end <= end -> emptyList()
+        span.start < start && span.end > end -> listOf(
+            span.copy(end = start),
+            span.copy(start = end),
+        )
+        span.start < start -> listOf(span.copy(end = start))
+        else -> listOf(span.copy(start = end))
+    }
+
+    fun spliceRange(
+        spans: List<MarkupStyleRange>,
+        removeStart: Int,
+        removeEnd: Int,
+        insertedLength: Int,
+        push: Boolean = false,
+    ): List<MarkupStyleRange> {
+        val withoutDeleted = if (removeEnd > removeStart) {
+            shiftSpans(spans, removeStart, -(removeEnd - removeStart))
+        } else {
+            spans
+        }
+        return shiftSpans(withoutDeleted, removeStart, insertedLength, push)
     }
 
     fun resolveChangeOrigin(cursorPosition: Int, lengthDifference: Int, textLength: Int): Int {
