@@ -1,11 +1,14 @@
 package com.denser.hyphen.state
 
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.text.TextRange
 import com.denser.hyphen.model.MarkupStyle
 import com.denser.hyphen.model.MarkupStyleRange
 import com.denser.hyphen.model.TriggerConfig
+import com.denser.hyphen.ui.internal.handleEditorKey
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -1143,5 +1146,310 @@ class HyphenTextStateTest {
         replacing.insertHorizontalRule()
         assertEquals("Hello\n\n---\n", replacing.text)
         assertEquals(TextRange(11), replacing.selection)
+    }
+
+    @Test
+    fun `historyEnabled false clears internal stack keeps flags false and still emits checkpoints`() {
+        val state = HyphenTextState("Hello")
+        state.isFocused = true
+        state.select(0, 5)
+        state.toggleStyle(MarkupStyle.Bold)
+        assertTrue(state.canUndo)
+
+        state.undo()
+        assertTrue(state.canRedo)
+
+        val events = mutableListOf<Pair<HyphenSnapshot, Boolean>>()
+        state.onCheckpoint = { snap, force -> events += snap to force }
+        state.historyEnabled = false
+
+        assertFalse(state.canUndo)
+        assertFalse(state.canRedo)
+
+        state.select(0, 5)
+        state.toggleStyle(MarkupStyle.Bold)
+        assertFalse(state.canUndo)
+        assertFalse(state.canRedo)
+        assertEquals(1, events.size)
+        assertEquals(true, events[0].second)
+        assertEquals("Hello", events[0].first.data.text)
+        assertTrue(events[0].first.data.spans.isEmpty())
+
+        // No-op when internal history is disabled.
+        state.undo()
+        assertEquals("Hello", state.text)
+        assertTrue(state.hasStyle(MarkupStyle.Bold))
+    }
+
+    @Test
+    fun `external history emits accurate force flags and pre-edit snapshots for discrete ops`() {
+        val state = HyphenTextState("")
+        state.isFocused = true
+        val events = mutableListOf<Pair<HyphenSnapshot, Boolean>>()
+        state.onCheckpoint = { snap, force -> events += snap to force }
+        state.historyEnabled = false
+
+        // First plain char emits force = true; next plain char emits force = false.
+        state.typeAt(0, "a")
+        state.typeAt(1, "b")
+        // Space and newline are word boundaries -> force = true.
+        state.typeAt(2, " ")
+        state.typeAt(3, "c")
+        state.typeAt(4, "\n")
+        // Paste (length diff > 1) -> force = true.
+        state.typeAt(5, "hi")
+
+        assertEquals(listOf(true, false, true, false, true, true), events.map { it.second })
+        assertEquals(listOf("", "a", "ab", "ab ", "ab c", "ab c\n"), events.map { it.first.data.text })
+
+        // Formatting toggle, checkbox toggle, code block toggle, and HR all emit force = true with pre-edit snapshot.
+        events.clear()
+        state.select(0, 2)
+        state.toggleStyle(MarkupStyle.Bold)
+        assertEquals(1, events.size)
+        assertEquals(true, events[0].second)
+        assertTrue(events[0].first.data.spans.isEmpty())
+
+        events.clear()
+        state.setMarkdown("- [ ] task")
+        state.isFocused = true
+        state.select(6)
+        state.toggleCheckbox()
+        assertEquals(1, events.size)
+        assertEquals(true, events[0].second)
+        assertEquals("- [ ] task", events[0].first.data.text)
+        assertEquals("- [x] task", state.text)
+
+        events.clear()
+        state.select(0)
+        state.toggleCodeBlock()
+        assertEquals(1, events.size)
+        assertEquals(true, events[0].second)
+        assertEquals("- [x] task", events[0].first.data.text)
+        assertTrue(state.isInCodeBlock())
+
+        events.clear()
+        state.select(state.text.length)
+        state.insertHorizontalRule()
+        // insertHorizontalRule calls saveSnapshot before processInput, which emits the same pre-edit snapshot again.
+        assertEquals(2, events.size)
+        assertEquals(events[0], events[1])
+        assertEquals(true, events[0].second)
+        assertTrue(events[0].first.data.text.endsWith("```"))
+        assertTrue(state.text.endsWith("---\n"))
+    }
+
+    @Test
+    fun `internal debounce does not suppress onCheckpoint and disabled mode without listener stays idle`() {
+        val state = HyphenTextState("")
+        state.isFocused = true
+        val events = mutableListOf<Pair<HyphenSnapshot, Boolean>>()
+        state.onCheckpoint = { snap, force -> events += snap to force }
+
+        // With historyEnabled = true, rapid plain typing still emits every checkpoint.
+        state.typeAt(0, "a")
+        state.typeAt(1, "b")
+        state.typeAt(2, "c")
+        assertEquals(listOf(true, false, false), events.map { it.second })
+
+        // With historyEnabled = false and onCheckpoint = null, hasEmittedCheckpoint must not advance.
+        state.clearHistory()
+        state.historyEnabled = false
+        state.onCheckpoint = null
+        state.typeAt(3, "d")
+        assertFalse(state.canUndo)
+
+        events.clear()
+        state.onCheckpoint = { snap, force -> events += snap to force }
+        state.typeAt(4, "e")
+        assertEquals(listOf(true), events.map { it.second })
+        assertEquals("abcd", events[0].first.data.text)
+    }
+
+    @Test
+    fun `snapshot and restore preserve text selection spans clear transient state and skip checkpoints`() {
+        val state = HyphenTextState("**Hello** world", initialTriggerConfigs = listOf(TriggerConfig("@", "user")))
+        state.isFocused = true
+        state.select(0, 5)
+        val saved = state.snapshot()
+
+        val events = mutableListOf<HyphenSnapshot>()
+        state.historyEnabled = false
+        state.onCheckpoint = { snap, _ -> events += snap }
+
+        state.select(5)
+        state.toggleStyle(MarkupStyle.Italic)
+        state.isFocused = false
+        state.select(10)
+        state.typeAt(10, "!")
+        state.activateTrigger(TriggerConfig("@", "user"), "al")
+
+        assertTrue(state.pendingOverrides.isNotEmpty())
+        assertNotNull(state.activeTrigger)
+        assertTrue(events.isNotEmpty())
+
+        events.clear()
+        state.restore(saved)
+
+        assertEquals("Hello world", state.text)
+        assertEquals(TextRange(0, 5), state.selection)
+        assertEquals("**Hello** world", state.toMarkdown())
+        assertTrue(state.pendingOverrides.isEmpty())
+        assertNull(state.activeTrigger)
+        assertTrue(events.isEmpty())
+
+        // Remembered unfocused selection should have been cleared by restore().
+        state.select(11, 11)
+        state.toggleStyle(MarkupStyle.Italic)
+        assertEquals(state.pendingOverrides[MarkupStyle.Italic], true)
+    }
+
+    @Test
+    fun `HyphenSnapshot uses value equality for text selection and spans`() {
+        val state = HyphenTextState("**Hi**")
+        state.select(0, 2)
+        val a = state.snapshot()
+        val b = state.snapshot()
+        assertEquals(a, b)
+        assertEquals(a.hashCode(), b.hashCode())
+
+        state.select(1, 2)
+        assertNotEquals(a, state.snapshot())
+
+        state.select(0, 2)
+        state.toggleStyle(MarkupStyle.Bold)
+        assertNotEquals(a, state.snapshot())
+
+        state.toggleStyle(MarkupStyle.Bold)
+        state.typeAt(2, "!")
+        state.select(0, 2)
+        assertNotEquals(a, state.snapshot())
+    }
+
+    @Test
+    fun `onUndo and onRedo intercept programmatic calls and keyboard shortcuts`() {
+        val state = HyphenTextState("Hello")
+        state.isFocused = true
+        var undoCalls = 0
+        var redoCalls = 0
+        state.onUndo = { undoCalls++ }
+        state.onRedo = { redoCalls++ }
+
+        state.undo()
+        state.redo()
+        assertTrue(handleEditorKey(Key.Z, isPrimaryModifier = true, isShift = false, isAlt = false, state = state))
+        assertTrue(handleEditorKey(Key.Y, isPrimaryModifier = true, isShift = false, isAlt = false, state = state))
+        assertTrue(handleEditorKey(Key.Z, isPrimaryModifier = true, isShift = true, isAlt = false, state = state))
+
+        assertEquals(2, undoCalls)
+        assertEquals(3, redoCalls)
+    }
+
+    @Test
+    fun `fake global stack interleaves Hyphen edits and external metadata edits`() {
+        data class Entry(val title: String, val editor: HyphenSnapshot)
+
+        val state = HyphenTextState("Body")
+        state.isFocused = true
+        state.historyEnabled = false
+
+        var title = "Note"
+        val undoStack = mutableListOf<Entry>()
+        val redoStack = mutableListOf<Entry>()
+
+        fun push(entry: Entry) {
+            if (undoStack.lastOrNull() == entry) return
+            undoStack += entry
+            redoStack.clear()
+        }
+
+        state.onCheckpoint = { snap, force ->
+            if (force || undoStack.isEmpty()) {
+                push(Entry(title, snap))
+            }
+        }
+        state.onUndo = {
+            if (undoStack.isNotEmpty()) {
+                redoStack += Entry(title, state.snapshot())
+                val prev = undoStack.removeAt(undoStack.lastIndex)
+                title = prev.title
+                state.restore(prev.editor)
+            }
+        }
+        state.onRedo = {
+            if (redoStack.isNotEmpty()) {
+                undoStack += Entry(title, state.snapshot())
+                val next = redoStack.removeAt(redoStack.lastIndex)
+                title = next.title
+                state.restore(next.editor)
+            }
+        }
+
+        // 1. Edit body text via word boundary followed by single-char typing.
+        state.typeAt(4, " ")
+        state.typeAt(5, "o")
+        state.typeAt(6, "n")
+        state.typeAt(7, "e")
+
+        // 2. Edit external title metadata.
+        push(Entry(title, state.snapshot()))
+        title = "Note 2"
+
+        // 3. Apply bold to "Body".
+        state.select(0, 4)
+        state.toggleStyle(MarkupStyle.Bold)
+
+        assertEquals("Note 2", title)
+        assertEquals("**Body** one", state.toMarkdown())
+
+        state.undo()
+        assertEquals("Note 2", title)
+        assertEquals("Body one", state.toMarkdown())
+
+        state.undo()
+        assertEquals("Note", title)
+        assertEquals("Body one", state.toMarkdown())
+
+        state.undo()
+        assertEquals("Note", title)
+        assertEquals("Body", state.toMarkdown())
+
+        state.redo()
+        assertEquals("Note", title)
+        assertEquals("Body one", state.toMarkdown())
+
+        state.redo()
+        assertEquals("Note 2", title)
+        assertEquals("Body one", state.toMarkdown())
+
+        state.redo()
+        assertEquals("Note 2", title)
+        assertEquals("**Body** one", state.toMarkdown())
+    }
+
+    @Test
+    fun `setMarkdown and clearHistory reset checkpoint tracking`() {
+        val state = HyphenTextState("")
+        state.isFocused = true
+        state.historyEnabled = false
+        val forces = mutableListOf<Boolean>()
+        state.onCheckpoint = { _, force -> forces += force }
+
+        state.typeAt(0, "a")
+        state.typeAt(1, "b")
+        assertEquals(listOf(true, false), forces)
+
+        forces.clear()
+        state.clearHistory()
+        state.typeAt(2, "c")
+        state.typeAt(3, "d")
+        assertEquals(listOf(true, false), forces)
+
+        forces.clear()
+        state.setMarkdown("new")
+        state.isFocused = true
+        state.typeAt(3, "x")
+        state.typeAt(4, "y")
+        assertEquals(listOf(true, false), forces)
     }
 }

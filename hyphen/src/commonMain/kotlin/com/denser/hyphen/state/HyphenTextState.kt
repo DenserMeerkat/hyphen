@@ -124,8 +124,49 @@ class HyphenTextState(
     /** `true` if there is at least one state in the redo stack. */
     val canRedo: Boolean get() = historyManager.canRedo
 
+    /**
+     * Enables Hyphen's built-in undo/redo stack.
+     *
+     * When set to `false`, the internal stack is cleared and [canUndo] and [canRedo] stay
+     * `false`. Use with [onCheckpoint], [onUndo], [onRedo], [snapshot], and [restore] to
+     * manage history externally.
+     */
+    var historyEnabled: Boolean = true
+        set(value) {
+            if (field == value) return
+            field = value
+            if (!value) {
+                historyManager.clear()
+            }
+        }
+
+    /**
+     * Called at edit boundaries with the pre-edit [HyphenSnapshot] and a `force` flag that
+     * is `true` for discrete operations (first change, word boundary, paste, formatting
+     * toggles, checkbox/code-block/rule edits) and `false` for continuous typing.
+     *
+     * Always store the passed `snapshot` parameter rather than calling [snapshot] or
+     * [toMarkdown] inside this callback, because some operations emit `snapshot` after
+     * mutating the buffer. Hosts should also deduplicate consecutive equal snapshots
+     * (for example, plain Enter can emit twice).
+     */
+    var onCheckpoint: ((snapshot: HyphenSnapshot, force: Boolean) -> Unit)? = null
+
+    /**
+     * When non-null, intercepts [undo] (including hardware `Ctrl+Z` / `Cmd+Z`) instead of
+     * using the internal history stack.
+     */
+    var onUndo: (() -> Unit)? = null
+
+    /**
+     * When non-null, intercepts [redo] (including hardware `Ctrl+Y` / `Cmd+Shift+Z` /
+     * `Ctrl+Shift+Z`) instead of using the internal history stack.
+     */
+    var onRedo: (() -> Unit)? = null
+
     private val historyManager = HistoryManager()
     private val selectionManager = SelectionManager()
+    private var hasEmittedCheckpoint = false
     private var isUndoingOrRedoing = false
     private var lastCursorPosition = 0
     private var _cachedMarkdown: String? = null
@@ -566,7 +607,8 @@ class HyphenTextState(
             } == true
         }
 
-        saveSnapshot(force = !canUndo || isPasting || isWordBoundary)
+        val isFirstChange = if (historyEnabled) !canUndo else !hasEmittedCheckpoint
+        saveSnapshot(force = isFirstChange || isPasting || isWordBoundary)
 
         val deletedNewlines = when {
             !selection.collapsed -> {
@@ -912,7 +954,7 @@ class HyphenTextState(
         }
 
         if (anyToggled) {
-            historyManager.saveSnapshot(snapshotBefore, force = true)
+            recordSnapshot(snapshotBefore, force = true)
             mergeBlockSpansFromMarkdown(_spans.toList(), selStart)
         }
         selectionManager.clear()
@@ -1232,7 +1274,7 @@ class HyphenTextState(
             newCursor = newStart
         }
 
-        historyManager.saveSnapshot(snapshotBefore, force = true)
+        recordSnapshot(snapshotBefore, force = true)
         reparseAfterCodeFenceToggle(baseSpans, newCursor)
         selectionManager.clear()
     }
@@ -1413,9 +1455,14 @@ class HyphenTextState(
      *
      * The current state is pushed onto the redo stack so it can be restored with [redo].
      * Both [text] and [spans] are restored; [pendingOverrides] and the remembered selection
-     * are cleared. Has no effect if [canUndo] is `false`.
+     * are cleared. Has no effect if [canUndo] is `false`. If [onUndo] is set, invokes
+     * [onUndo] instead of using the internal history stack.
      */
     fun undo() {
+        onUndo?.let {
+            it()
+            return
+        }
         val previousState = historyManager.undo(getCurrentSnapshot())
         if (previousState != null) {
             restoreSnapshot(previousState)
@@ -1428,14 +1475,43 @@ class HyphenTextState(
      *
      * The current state is pushed back onto the undo stack. Both [text] and [spans] are
      * restored; [pendingOverrides] and the remembered selection are cleared. Has no effect
-     * if [canRedo] is `false`.
+     * if [canRedo] is `false`. If [onRedo] is set, invokes [onRedo] instead of using the
+     * internal history stack.
      */
     fun redo() {
+        onRedo?.let {
+            it()
+            return
+        }
         val nextState = historyManager.redo(getCurrentSnapshot())
         if (nextState != null) {
             restoreSnapshot(nextState)
             selectionManager.clear()
         }
+    }
+
+    /**
+     * Captures the current exact editor text, selection, and formatting spans.
+     */
+    fun snapshot(): HyphenSnapshot = HyphenSnapshot(getCurrentSnapshot())
+
+    /**
+     * Restores exact editor text, selection, and formatting spans from [snapshot] without
+     * re-parsing Markdown or firing [onCheckpoint]. Clears pending overrides, active
+     * triggers, span interactions, link editing state, and remembered selection.
+     */
+    fun restore(snapshot: HyphenSnapshot) {
+        restoreSnapshot(snapshot.data)
+        selectionManager.clear()
+    }
+
+    /**
+     * Clears the internal undo/redo stack and resets checkpoint tracking so the next edit
+     * emits `force = true`.
+     */
+    fun clearHistory() {
+        historyManager.clear()
+        hasEmittedCheckpoint = false
     }
 
     // -------------------------------------------------------------------------
@@ -1528,7 +1604,7 @@ class HyphenTextState(
         dismissSpanInteraction()
         activeLinkForEditing = null
         selectionManager.clear()
-        historyManager.clear()
+        clearHistory()
     }
 
 
@@ -1732,11 +1808,33 @@ class HyphenTextState(
     }
 
     internal fun saveSnapshot(force: Boolean = false) {
-        if (!force && historyManager.isDebouncing(false)) {
+        val callback = onCheckpoint
+        if (!historyEnabled && callback == null) return
+
+        val shouldSaveInternal = historyEnabled && (force || !historyManager.isDebouncing(false))
+        if (historyEnabled && !shouldSaveInternal) {
             historyManager.refreshDebounce()
-            return
         }
-        historyManager.saveSnapshot(getCurrentSnapshot(), force)
+        if (!shouldSaveInternal && callback == null) return
+
+        val snapshot = getCurrentSnapshot()
+        if (shouldSaveInternal) {
+            historyManager.saveSnapshot(snapshot, force)
+        }
+        if (callback != null) {
+            hasEmittedCheckpoint = true
+            callback(HyphenSnapshot(snapshot), force)
+        }
+    }
+
+    private fun recordSnapshot(snapshot: EditorSnapshot, force: Boolean) {
+        if (historyEnabled) {
+            historyManager.saveSnapshot(snapshot, force)
+        }
+        onCheckpoint?.let { callback ->
+            hasEmittedCheckpoint = true
+            callback(HyphenSnapshot(snapshot), force)
+        }
     }
 
     private fun normalizeLineEndings(text: String): String =
