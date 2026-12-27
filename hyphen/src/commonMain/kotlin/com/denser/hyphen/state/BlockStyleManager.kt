@@ -121,7 +121,7 @@ internal object BlockStyleManager {
         return style in StyleSets.allBlock
     }
 
-    fun hasBlockStyle(text: String, selection: TextRange, style: MarkupStyle): Boolean {
+    fun hasBlockStyle(text: CharSequence, selection: TextRange, style: MarkupStyle): Boolean {
         val selStart = minOf(selection.start, selection.end)
         val selEnd = maxOf(selection.start, selection.end)
         val lineStarts = selectedLineStarts(text, selStart, selEnd, excludeTrailingNewlineBoundary = false)
@@ -139,15 +139,23 @@ internal object BlockStyleManager {
                     matchCheckboxCheckedPrefixLength(unindented) == 0
                 is MarkupStyle.OrderedList -> matchOrderedPrefixLength(unindented) > 0
                 is MarkupStyle.Blockquote -> matchBlockquotePrefixLength(lineText) > 0
-                is MarkupStyle.H1 -> text.startsWith("# ", start)
-                is MarkupStyle.H2 -> text.startsWith("## ", start)
-                is MarkupStyle.H3 -> text.startsWith("### ", start)
-                is MarkupStyle.H4 -> text.startsWith("#### ", start)
-                is MarkupStyle.H5 -> text.startsWith("##### ", start)
-                is MarkupStyle.H6 -> text.startsWith("###### ", start)
+                is MarkupStyle.H1 -> startsWithAt(text, start, "# ")
+                is MarkupStyle.H2 -> startsWithAt(text, start, "## ")
+                is MarkupStyle.H3 -> startsWithAt(text, start, "### ")
+                is MarkupStyle.H4 -> startsWithAt(text, start, "#### ")
+                is MarkupStyle.H5 -> startsWithAt(text, start, "##### ")
+                is MarkupStyle.H6 -> startsWithAt(text, start, "###### ")
                 else -> false
             }
         }
+    }
+
+    private fun startsWithAt(text: CharSequence, start: Int, prefix: String): Boolean {
+        if (start < 0 || start + prefix.length > text.length) return false
+        for (i in prefix.indices) {
+            if (text[start + i] != prefix[i]) return false
+        }
+        return true
     }
 
     fun handleSmartEnter(state: HyphenTextState, buffer: TextFieldBuffer): Boolean {

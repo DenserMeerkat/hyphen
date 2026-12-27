@@ -38,12 +38,12 @@ internal object JetBrainsMarkdownEngine {
         MarkdownElementTypes.ATX_6 to MarkupStyle.H6,
     )
 
-    fun process(
-        rawText: String,
+    fun processIncremental(
+        rawText: CharSequence,
         cursorPosition: Int,
         triggerConfigs: List<TriggerConfig>,
         parseRange: IntRange?,
-    ): MarkdownProcessor.ProcessResult? {
+    ): MarkdownProcessor.IncrementalResult? {
         if (rawText.isEmpty()) return null
 
         if (parseRange != null) {
@@ -65,13 +65,49 @@ internal object JetBrainsMarkdownEngine {
             val shiftedDeletions = localResult.rawDeletions.map { del ->
                 (del.first + rangeStart)..(del.last + rangeStart)
             }
-
-            return MarkdownProcessor.ProcessResult(
-                cleanText = rawText.substring(0, rangeStart) + localResult.cleanText + rawText.substring(rangeEnd),
+            return MarkdownProcessor.IncrementalResult(
+                replaceStart = rangeStart,
+                replaceEnd = rangeEnd,
+                replacementText = localResult.cleanText,
+                cleanLength = rawText.length - (rangeEnd - rangeStart) + localResult.cleanText.length,
                 newSpans = shiftedSpans,
                 newCursorPosition = localResult.newCursorPosition + rangeStart,
                 explicitlyClosedStyles = localResult.explicitlyClosedStyles,
                 rawDeletions = shiftedDeletions,
+            )
+        }
+
+        val fullText = if (rawText is String) rawText else rawText.toString()
+        val result = process(fullText, cursorPosition, triggerConfigs, parseRange = null) ?: return null
+        return MarkdownProcessor.IncrementalResult(
+            replaceStart = 0,
+            replaceEnd = fullText.length,
+            replacementText = result.cleanText,
+            cleanLength = result.cleanText.length,
+            newSpans = result.newSpans,
+            newCursorPosition = result.newCursorPosition,
+            explicitlyClosedStyles = result.explicitlyClosedStyles,
+            rawDeletions = result.rawDeletions,
+        )
+    }
+
+    fun process(
+        rawText: String,
+        cursorPosition: Int,
+        triggerConfigs: List<TriggerConfig>,
+        parseRange: IntRange?,
+    ): MarkdownProcessor.ProcessResult? {
+        if (rawText.isEmpty()) return null
+
+        if (parseRange != null) {
+            val inc = processIncremental(rawText, cursorPosition, triggerConfigs, parseRange)
+                ?: return null
+            return MarkdownProcessor.ProcessResult(
+                cleanText = rawText.substring(0, inc.replaceStart) + inc.replacementText + rawText.substring(inc.replaceEnd),
+                newSpans = inc.newSpans,
+                newCursorPosition = inc.newCursorPosition,
+                explicitlyClosedStyles = inc.explicitlyClosedStyles,
+                rawDeletions = inc.rawDeletions,
             )
         }
 

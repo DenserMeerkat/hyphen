@@ -147,4 +147,23 @@ class MarkdownSerializerTest {
         )
         assertEquals("[@John](<user:id with space>)", mentionResult)
     }
+
+    @Test
+    fun `forward-pass serializer handles adjacent spans, nested code, and passthrough blocks cleanly`() {
+        val text = "BoldItalic and code\n```kt\nval x = 1\n```\nend"
+        val fence = "```kt\nval x = 1\n```"
+        val fenceStart = text.indexOf(fence)
+        val spans = listOf(
+            MarkupStyleRange(MarkupStyle.Bold, 0, 4),
+            MarkupStyleRange(MarkupStyle.Italic, 4, 10),
+            MarkupStyleRange(MarkupStyle.Bold, 15, 19),
+            MarkupStyleRange(MarkupStyle.InlineCode, 15, 19),
+            MarkupStyleRange(MarkupStyle.Passthrough(fence), fenceStart, fenceStart + fence.length),
+            MarkupStyleRange(MarkupStyle.Strikethrough, text.length - 3, text.length),
+        )
+        assertEquals(
+            "**Bold***Italic* and **`code`**\n```kt\nval x = 1\n```\n~~end~~",
+            MarkdownSerializer.serialize(text, spans),
+        )
+    }
 }

@@ -7,8 +7,8 @@ import com.denser.hyphen.model.StyleSets
 internal object SmartParseRange {
 
     fun compute(
-        previousText: String,
-        newText: String,
+        previousText: CharSequence,
+        newText: CharSequence,
         changeOrigin: Int,
         cursorPosition: Int,
         rawLengthDifference: Int,
@@ -90,15 +90,12 @@ internal object SmartParseRange {
 
     fun isEditStrictlyInsideCodeFenceBody(
         span: MarkupStyleRange,
-        previousText: String,
-        newText: String,
+        previousText: CharSequence,
+        newText: CharSequence,
         changeOrigin: Int,
         rawLengthDifference: Int,
-        isNewlineInsertion: Boolean,
-        deletedNewlines: Boolean,
     ): Boolean {
         val style = span.style as? MarkupStyle.Passthrough ?: return false
-        if (isNewlineInsertion || deletedNewlines) return false
         val raw = style.rawMarkdown
         if (!raw.startsWith("```") && !raw.startsWith("~~~")) return false
         if (raw.length != span.end - span.start) return false
@@ -116,13 +113,31 @@ internal object SmartParseRange {
             .coerceAtMost(newText.length)
         val newLineStart = BlockStyleManager.lineStartAt(newText, changeOrigin)
         val newLineEnd = BlockStyleManager.lineEndAt(newText, editEndNew)
-        val editedLine = newText.substring(newLineStart, maxOf(newLineStart, newLineEnd)).trimStart()
         val prevLineStart = BlockStyleManager.lineStartAt(previousText, changeOrigin)
         val prevLineEnd = BlockStyleManager.lineEndAt(previousText, editEndPrev.coerceAtMost(previousText.length))
-        val prevLine = if (prevLineStart <= prevLineEnd) previousText.substring(prevLineStart, prevLineEnd).trimStart() else ""
 
-        return !editedLine.startsWith("```") && !editedLine.startsWith("~~~") &&
-            !prevLine.startsWith("```") && !prevLine.startsWith("~~~")
+        return !anyLineStartsWithFence(newText, newLineStart, maxOf(newLineStart, newLineEnd)) &&
+            !anyLineStartsWithFence(previousText, prevLineStart, maxOf(prevLineStart, prevLineEnd))
+    }
+
+    private fun anyLineStartsWithFence(text: CharSequence, start: Int, end: Int): Boolean {
+        var pos = start
+        while (pos <= end) {
+            var linePos = pos
+            while (linePos < end && (text[linePos] == ' ' || text[linePos] == '\t')) {
+                linePos++
+            }
+            if (linePos + 3 <= text.length &&
+                ((text[linePos] == '`' && text[linePos + 1] == '`' && text[linePos + 2] == '`') ||
+                    (text[linePos] == '~' && text[linePos + 1] == '~' && text[linePos + 2] == '~'))
+            ) {
+                return true
+            }
+            val nextNl = text.indexOf('\n', pos)
+            if (nextNl == -1 || nextNl >= end) break
+            pos = nextNl + 1
+        }
+        return false
     }
 
     private fun startsLikeHtmlTagOrAutolink(trimmed: String): Boolean {

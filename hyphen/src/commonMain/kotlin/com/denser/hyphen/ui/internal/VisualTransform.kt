@@ -24,38 +24,51 @@ internal object VisualTransform {
         spans: List<MarkupStyleRange>,
         bulletMarker: Char? = null,
     ): List<VisualEdit> {
-        val edits = mutableListOf<VisualEdit>()
-        if (spans.any { it.start == 0 && it.style in StyleSets.allHeadings }) {
-            edits += VisualEdit(0, 0, "\u200B")
+        if (spans.isEmpty()) return emptyList()
+        var edits: MutableList<VisualEdit>? = null
+        fun addEdit(edit: VisualEdit) {
+            val list = edits ?: ArrayList<VisualEdit>().also { edits = it }
+            list.add(edit)
         }
+        var hasHeadingAnchor = false
         for (span in spans) {
+            if (!hasHeadingAnchor && span.start == 0 && span.style in StyleSets.allHeadings) {
+                hasHeadingAnchor = true
+                addEdit(VisualEdit(0, 0, "\u200B"))
+            }
             when (span.style) {
                 is MarkupStyle.BulletList -> if (bulletMarker != null) {
                     val markerPos = span.start + BlockStyleManager.leadingIndentLength(text, span.start, span.end)
                     val ch = text.getOrNull(markerPos)
                     if (ch == '-' || ch == '*') {
-                        edits += VisualEdit(markerPos, markerPos + 1, bulletMarker.toString())
+                        addEdit(VisualEdit(markerPos, markerPos + 1, bulletMarker.toString()))
                     }
                 }
                 is MarkupStyle.CheckboxUnchecked, is MarkupStyle.CheckboxChecked ->
-                    edits += VisualEdit(span.start, span.start + 6, "  ")
+                    addEdit(VisualEdit(span.start, span.start + 6, "  "))
                 is MarkupStyle.Blockquote -> {
                     val next = text.getOrNull(span.start + 1)
                     val prefixLen = if (next == ' ' || next == '\u00A0') 2 else 1
-                    edits += VisualEdit(span.start, span.start + prefixLen, "\u200B")
+                    addEdit(VisualEdit(span.start, span.start + prefixLen, "\u200B"))
                 }
                 is MarkupStyle.Mention -> {
                     val first = text.getOrNull(span.start)
                     if (first == '@' || first == '#' || first == '{') {
-                        edits += VisualEdit(span.start, span.start, "\u200E")
+                        addEdit(VisualEdit(span.start, span.start, "\u200E"))
                     }
                 }
                 else -> {}
             }
         }
-        edits.sortWith(compareBy<VisualEdit> { it.start }.thenByDescending { it.isHeadingAnchor })
-        return edits
+        val result = edits ?: return emptyList()
+        if (result.size > 1) {
+            result.sortWith(compareBy<VisualEdit> { it.start }.thenByDescending { it.isHeadingAnchor })
+        }
+        return result
     }
+
+    private val EMPTY_EDITS = emptyArray<VisualEdit>()
+    private val EMPTY_INT_ARRAY = IntArray(0)
 
     internal class VisualOffsetIndex(edits: List<VisualEdit>) {
         private val headingDelta: Int
@@ -64,24 +77,42 @@ internal object VisualTransform {
         private val prefixDeltas: IntArray
 
         init {
-            var hDelta = 0
-            val list = ArrayList<VisualEdit>(edits.size)
-            for (edit in edits) {
-                if (edit.isHeadingAnchor) hDelta += 1 else list += edit
-            }
-            headingDelta = hDelta
-            nonHeading = list.toTypedArray()
-            val n = nonHeading.size
-            maxEnds = IntArray(n)
-            prefixDeltas = IntArray(n + 1)
-            var maxEnd = Int.MIN_VALUE
-            var delta = 0
-            for (i in 0 until n) {
-                val e = nonHeading[i]
-                if (e.end > maxEnd) maxEnd = e.end
-                maxEnds[i] = maxEnd
-                delta += editDelta(e, Int.MAX_VALUE)
-                prefixDeltas[i + 1] = delta
+            if (edits.isEmpty()) {
+                headingDelta = 0
+                nonHeading = EMPTY_EDITS
+                maxEnds = EMPTY_INT_ARRAY
+                prefixDeltas = EMPTY_INT_ARRAY
+            } else {
+                var hDelta = 0
+                var list: ArrayList<VisualEdit>? = null
+                for (edit in edits) {
+                    if (edit.isHeadingAnchor) {
+                        hDelta += 1
+                    } else {
+                        if (list == null) list = ArrayList(edits.size)
+                        list.add(edit)
+                    }
+                }
+                headingDelta = hDelta
+                if (list == null) {
+                    nonHeading = EMPTY_EDITS
+                    maxEnds = EMPTY_INT_ARRAY
+                    prefixDeltas = EMPTY_INT_ARRAY
+                } else {
+                    nonHeading = list.toTypedArray()
+                    val n = nonHeading.size
+                    maxEnds = IntArray(n)
+                    prefixDeltas = IntArray(n + 1)
+                    var maxEnd = Int.MIN_VALUE
+                    var delta = 0
+                    for (i in 0 until n) {
+                        val e = nonHeading[i]
+                        if (e.end > maxEnd) maxEnd = e.end
+                        maxEnds[i] = maxEnd
+                        delta += editDelta(e, Int.MAX_VALUE)
+                        prefixDeltas[i + 1] = delta
+                    }
+                }
             }
         }
 

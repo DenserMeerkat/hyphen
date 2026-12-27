@@ -3,6 +3,8 @@ package com.denser.hyphen.ui.internal
 import androidx.compose.foundation.text.input.OutputTransformation
 import androidx.compose.foundation.text.input.TextFieldBuffer
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -49,10 +51,20 @@ internal class HyphenOutputTransformation(
     private val highlightCache = LinkedHashMap<HighlightCacheKey, List<CodeHighlight>>()
     private var lastHighlighter: CodeHighlighter? = null
 
+    private val revealState: State<RevealState> = derivedStateOf {
+        computeRevealState(
+            state = state,
+            showLanguagePicker = styleConfig.code.showLanguagePicker,
+            isSingleLine = isSingleLine,
+            includeHorizontalRules = true,
+        )
+    }
+
     override fun TextFieldBuffer.transformOutput() {
         val cfg = styleConfig
         val singleLine = isSingleLine
         val spans = state.spans
+        val spansVersion = state.spansVersion
         val highlighter = cfg.code.highlighter
         if (highlighter !== lastHighlighter) {
             highlightCache.clear()
@@ -60,17 +72,18 @@ internal class HyphenOutputTransformation(
         }
         val activeHighlightKeys = if (!singleLine && highlighter != null) HashSet<HighlightCacheKey>() else null
 
-        val sourceText = state.textFieldState.text.toString()
+        val sourceText = state.textFieldState.text
         val visualEdits = VisualTransform.buildEdits(sourceText, spans, cfg.lists.bullet.marker)
         val visualIndex = VisualTransform.VisualOffsetIndex(visualEdits)
+        painterHolder.visualIndex = visualIndex
+        painterHolder.visualIndexSpansVersion = spansVersion
+        painterHolder.visualIndexRawTextLen = sourceText.length
         applyVisualEdits(visualEdits)
 
         val currentTextSeq = asCharSequence()
         val textLen = currentTextSeq.length
 
-        val selection = if (needsSelectionForReveal(spans, cfg, singleLine)) state.selection else null
-        val selMin = selection?.let { minOf(it.start, it.end) } ?: -1
-        val selMax = selection?.let { maxOf(it.start, it.end) } ?: -1
+        val reveals = revealState.value
 
         val codeCardPainters = mutableListOf<HyphenSpanPainter>()
         val quoteIntervals = mutableListOf<Pair<Int, Int>>()
@@ -96,14 +109,15 @@ internal class HyphenOutputTransformation(
             val info = CodeFenceUtils.parseOpening(rawMarkdown)
             if (info != null) {
                 val hide = CodeFenceUtils.shouldHideFence(info, cfg.code.showLanguagePicker, singleLine)
-                val openColor = if (hide && !CodeFenceUtils.isOpeningLineTouched(span.start, info, selMin, selMax)) {
+                val fenceRev = if (hide) reveals.fenceReveals[span.start to span.end] else null
+                val openColor = if (hide && fenceRev?.first != true) {
                     Color.Transparent
                 } else cfg.code.fenceMarkerColor
                 val openEnd = (visualStart + info.openingLineEnd).coerceIn(visualStart, visualEnd)
                 if (visualStart < openEnd) addStyle(SpanStyle(color = openColor), visualStart, openEnd)
 
                 info.closingLineStart?.let { closeRel ->
-                    val closeColor = if (hide && !CodeFenceUtils.isClosingLineTouched(span.start, span.end, info, selMin, selMax)) {
+                    val closeColor = if (hide && fenceRev?.second != true) {
                         Color.Transparent
                     } else cfg.code.fenceMarkerColor
                     val closeStart = (visualStart + closeRel).coerceIn(visualStart, visualEnd)
@@ -156,18 +170,21 @@ internal class HyphenOutputTransformation(
                 }
 
                 is MarkupStyle.BulletList -> {
-                    val lineText = currentTextSeq.substring(visualStart, visualEnd)
-                    val prefixLen = (BlockStyleManager.leadingIndentLength(lineText) + 2).coerceAtMost(lineText.length)
+                    val prefixLen = (BlockStyleManager.leadingIndentLength(currentTextSeq, visualStart, visualEnd) + 2)
+                        .coerceAtMost(visualEnd - visualStart)
                     val prefixEnd = (visualStart + prefixLen).coerceAtMost(visualEnd)
                     cfg.lists.bullet.prefixStyle?.let { addStyle(it, visualStart, prefixEnd) }
                     cfg.lists.bullet.contentStyle?.let { addStyle(it, prefixEnd, visualEnd) }
                 }
 
                 is MarkupStyle.OrderedList -> {
-                    val lineText = currentTextSeq.substring(visualStart, visualEnd)
-                    val leadingSpaces = BlockStyleManager.leadingIndentLength(lineText)
-                    val dotIndex = lineText.indexOf('.', leadingSpaces)
-                    val prefixLen = if (dotIndex != -1) (dotIndex + 2).coerceAtMost(lineText.length) else (leadingSpaces + 3).coerceAtMost(lineText.length)
+                    val leadingSpaces = BlockStyleManager.leadingIndentLength(currentTextSeq, visualStart, visualEnd)
+                    val dotIndex = indexOfChar(currentTextSeq, '.', visualStart + leadingSpaces, visualEnd)
+                    val prefixLen = if (dotIndex != -1) {
+                        (dotIndex - visualStart + 2).coerceAtMost(visualEnd - visualStart)
+                    } else {
+                        (leadingSpaces + 3).coerceAtMost(visualEnd - visualStart)
+                    }
                     val prefixEnd = (visualStart + prefixLen).coerceAtMost(visualEnd)
                     cfg.lists.ordered.prefixStyle?.let { addStyle(it, visualStart, prefixEnd) }
                     cfg.lists.ordered.contentStyle?.let { addStyle(it, prefixEnd, visualEnd) }
@@ -192,7 +209,7 @@ internal class HyphenOutputTransformation(
                     PassthroughKind.HorizontalRule -> if (singleLine) {
                         addStyle(cfg.code.blockStyle, visualStart, visualEnd)
                     } else {
-                        val revealed = selMax >= span.start && selMin <= span.end
+                        val revealed = (span.start to span.end) in reveals.revealedHorizontalRules
                         addStyle(SpanStyle(color = if (revealed) cfg.divider.revealedTextColor else Color.Transparent), visualStart, visualEnd)
                         if (!revealed) {
                             dividerPainters += ThematicBreakSpanPainter(TextRange(visualStart, visualEnd), cfg.divider)
@@ -262,17 +279,11 @@ internal class HyphenOutputTransformation(
         }
     }
 
-    private fun needsSelectionForReveal(
-        spans: List<MarkupStyleRange>,
-        cfg: HyphenStyleConfig,
-        singleLine: Boolean,
-    ): Boolean = !singleLine && spans.any { span ->
-        span.style is MarkupStyle.Passthrough &&
-            when (classifyPassthrough(span.style.rawMarkdown)) {
-                PassthroughKind.HorizontalRule -> true
-                PassthroughKind.CodeFence -> cfg.code.showLanguagePicker
-                else -> false
-            }
+    private fun indexOfChar(text: CharSequence, target: Char, start: Int, end: Int): Int {
+        for (i in start until end) {
+            if (text[i] == target) return i
+        }
+        return -1
     }
 
     private fun buildMergedQuotePainters(

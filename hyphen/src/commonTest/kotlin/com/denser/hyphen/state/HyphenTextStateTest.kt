@@ -2,6 +2,7 @@ package com.denser.hyphen.state
 
 import androidx.compose.ui.text.TextRange
 import com.denser.hyphen.model.MarkupStyle
+import com.denser.hyphen.model.MarkupStyleRange
 import com.denser.hyphen.model.TriggerConfig
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -1014,5 +1015,133 @@ class HyphenTextStateTest {
         state.toggleCodeBlock()
         assertEquals("val marker = \"```\"", state.text)
         assertFalse(state.isInCodeBlock())
+    }
+
+    @Test
+    fun `newline insert and delete inside closed code fence body preserves fence and typing delimiter reparses`() {
+        val doc = "Intro\n```kotlin\nval a = 1\nval b = 2\n```\nOutro"
+        val state = HyphenTextState(doc)
+        val insertPos = state.text.indexOf("val b")
+        state.textFieldState.edit {
+            replace(insertPos, insertPos, "\n")
+            selection = TextRange(insertPos + 1)
+            state.processInput(this)
+        }
+        val expectedWithNl = "Intro\n```kotlin\nval a = 1\n\nval b = 2\n```\nOutro"
+        assertEquals(expectedWithNl, state.text)
+        assertEquals(expectedWithNl, state.toMarkdown())
+        val fenceAfterInsert = state.spans.single { it.style is MarkupStyle.Passthrough }
+        assertEquals("```kotlin\nval a = 1\n\nval b = 2\n```", (fenceAfterInsert.style as MarkupStyle.Passthrough).rawMarkdown)
+
+        state.textFieldState.edit {
+            replace(insertPos, insertPos + 1, "")
+            selection = TextRange(insertPos)
+            state.processInput(this)
+        }
+        assertEquals(doc, state.text)
+        assertEquals(doc, state.toMarkdown())
+        val fenceAfterDelete = state.spans.single { it.style is MarkupStyle.Passthrough }
+        assertEquals("```kotlin\nval a = 1\nval b = 2\n```", (fenceAfterDelete.style as MarkupStyle.Passthrough).rawMarkdown)
+
+        // Typing a closing delimiter line-by-char inside the body must fall back to reparsing.
+        state.textFieldState.edit {
+            replace(insertPos, insertPos, "\n")
+            selection = TextRange(insertPos + 1)
+            state.processInput(this)
+        }
+        val delimPos = insertPos
+        for (i in 0 until 3) {
+            val pos = delimPos + i
+            state.textFieldState.edit {
+                replace(pos, pos, "`")
+                selection = TextRange(pos + 1)
+                state.processInput(this)
+            }
+        }
+        val expectedSplit = "Intro\n```kotlin\nval a = 1\n```\nval b = 2\n```\nOutro"
+        assertEquals(expectedSplit, state.text)
+        val firstFence = state.spans.first { it.style is MarkupStyle.Passthrough }
+        assertEquals("```kotlin\nval a = 1\n```", (firstFence.style as MarkupStyle.Passthrough).rawMarkdown)
+    }
+
+    @Test
+    fun `typing plain prose at end invalidates markdown cache without bumping spansVersion`() {
+        val state = HyphenTextState("**Bold** tail")
+        assertEquals("**Bold** tail", state.toMarkdown())
+        val versionBefore = state.spansVersion
+        state.typeAt(state.text.length, "!")
+        assertEquals(versionBefore, state.spansVersion)
+        assertEquals("**Bold** tail!", state.toMarkdown())
+
+        // Editing before the bold span shifts it, so spansVersion must advance.
+        state.typeAt(0, "X")
+        assertTrue(state.spansVersion > versionBefore)
+        assertEquals("X**Bold** tail!", state.toMarkdown())
+    }
+
+    @Test
+    fun `TriggerScanner respects unsorted triggers, repeated chars, and completed mentions`() {
+        val configs = listOf(
+            TriggerConfig("@", "user"),
+            TriggerConfig("@@", "team"),
+        )
+        val mention = MarkupStyleRange(MarkupStyle.Mention(id = "1", display = "@alice", scheme = "user"), 0, 6)
+        assertEquals(
+            null,
+            TriggerScanner.resolveActiveTrigger("@alice_x", cursor = 8, activeTrigger = null, triggerConfigs = configs, spans = listOf(mention)),
+        )
+        val team = TriggerScanner.resolveActiveTrigger("hi @@eng", cursor = 8, activeTrigger = null, triggerConfigs = configs, spans = emptyList())
+        assertEquals("team", team?.config?.scheme)
+        assertEquals("eng", team?.query)
+        val user = TriggerScanner.resolveActiveTrigger("hi @bob", cursor = 7, activeTrigger = null, triggerConfigs = configs, spans = emptyList())
+        assertEquals("user", user?.config?.scheme)
+        assertEquals("bob", user?.query)
+        assertEquals(
+            null,
+            TriggerScanner.resolveActiveTrigger("hi @@", cursor = 4, activeTrigger = null, triggerConfigs = configs, spans = emptyList()),
+        )
+    }
+
+    @Test
+    fun `insertHorizontalRule handles empty doc, Setext guard, blank line, selection, consecutive inserts, and undo`() {
+        val empty = HyphenTextState("")
+        empty.isFocused = true
+        empty.select(0)
+        empty.insertHorizontalRule()
+        assertEquals("---\n", empty.text)
+        assertEquals(TextRange(4), empty.selection)
+        assertTrue(empty.spans.any { it.style is MarkupStyle.Passthrough && it.style.rawMarkdown == "---" })
+        assertTrue(empty.spans.none { it.style == MarkupStyle.H2 })
+
+        // On a new line immediately after text, must add a blank line so CommonMark does not emit H2.
+        val afterNewline = HyphenTextState("Hello\n")
+        afterNewline.isFocused = true
+        afterNewline.select(6)
+        afterNewline.insertHorizontalRule()
+        assertEquals("Hello\n\n---\n", afterNewline.text)
+        assertTrue(afterNewline.spans.none { it.style == MarkupStyle.H2 })
+        assertTrue(afterNewline.spans.any { it.style is MarkupStyle.Passthrough && it.style.rawMarkdown == "---" })
+
+        afterNewline.insertHorizontalRule()
+        assertEquals("Hello\n\n---\n\n---\n", afterNewline.text)
+        assertEquals(2, afterNewline.spans.count { it.style is MarkupStyle.Passthrough })
+
+        afterNewline.undo()
+        assertEquals("Hello\n\n---\n", afterNewline.text)
+
+        // Already preceded by a blank line -> no extra blank line.
+        val afterBlank = HyphenTextState("Hello\n\n")
+        afterBlank.isFocused = true
+        afterBlank.select(7)
+        afterBlank.insertHorizontalRule()
+        assertEquals("Hello\n\n---\n", afterBlank.text)
+
+        // Replacing a selection mid-line inserts blank line before HR and moves cursor after it.
+        val replacing = HyphenTextState("Hello world")
+        replacing.isFocused = true
+        replacing.select(5, 11)
+        replacing.insertHorizontalRule()
+        assertEquals("Hello\n\n---\n", replacing.text)
+        assertEquals(TextRange(11), replacing.selection)
     }
 }

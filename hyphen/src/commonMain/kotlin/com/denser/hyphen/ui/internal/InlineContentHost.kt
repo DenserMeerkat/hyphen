@@ -51,6 +51,7 @@ import kotlin.math.roundToInt
 @Composable
 internal fun InlineContentHost(
     state: HyphenTextState,
+    painterHolder: SpanPainterHolder,
     textLayoutResult: () -> TextLayoutResult?,
     scrollState: ScrollState,
     isSingleLine: Boolean,
@@ -98,7 +99,7 @@ internal fun InlineContentHost(
     val otherActive = interactions.other.hasAnyHandler || interactions.onEvent != null
 
     val candidateSpans = remember(
-        state.spans.toList(),
+        state.spansVersion,
         linkActive,
         mentionActive,
         inlineCodeActive,
@@ -121,7 +122,7 @@ internal fun InlineContentHost(
     val activeHasOverlay = activeRequest != null && hasOverlay(activeRequest.span, interactions)
     var overlayWasVisible by remember(state, activeRequest) { mutableStateOf(false) }
 
-    LaunchedEffect(state.spans.toList(), enabled) {
+    LaunchedEffect(state.spansVersion, enabled) {
         if (!enabled) {
             state.dismissSpanInteraction()
             hoveredHit = null
@@ -129,7 +130,7 @@ internal fun InlineContentHost(
             textSpaceTap = null
             return@LaunchedEffect
         }
-        val currentSpans = state.spans.toList()
+        val currentSpans = state.spans
         if (state.activeSpanInteraction != null && state.activeSpanInteraction!!.span !in currentSpans) {
             state.dismissSpanInteraction()
         }
@@ -155,6 +156,13 @@ internal fun InlineContentHost(
         }
         delay(currentInteractions.hoverDelayMillis)
         activeHover = hoveredHit
+    }
+
+    fun isLineVisible(lineTop: Float, lineBottom: Float): Boolean {
+        val vh = viewportSize.height
+        if (vh <= 0) return true
+        val sy = if (isSingleLine) 0 else scrollState.value
+        return lineBottom >= sy && lineTop <= sy + vh
     }
 
     fun isVisible(span: MarkupStyleRange, hitOffset: Int): Boolean {
@@ -359,37 +367,63 @@ internal fun InlineContentHost(
             .spanPointerInput(pointerCallbacks),
     ) { constraints ->
         val standardConstraints = constraints.copy(minWidth = 0, minHeight = 0)
-        val scrollX = if (isSingleLine) scrollState.value else 0
-        val scrollY = if (isSingleLine) 0 else scrollState.value
 
         val contentMeasurables = subcompose("content", content)
         val contentPlaceable = contentMeasurables.first().measure(constraints)
 
-        val checkboxSpans = state.spans.filter {
-            it.style is MarkupStyle.CheckboxChecked || it.style is MarkupStyle.CheckboxUnchecked
-        }
-
         val layoutResult = textLayoutResult()
-
-        val checkboxPlaceables = checkboxSpans.flatMap { span ->
-            val key = "cb_${span.start}_${span.style.hashCode()}"
-            subcompose(key) {
-                InlineCheckbox(
-                    style = span.style,
-                    startIndex = span.start,
-                    state = state,
-                    textStyle = textStyle,
-                    checkboxStyle = checkboxStyle,
-                    interactive = enabled && !readOnly,
-                )
-            }.map { measurable ->
-                Pair(span, measurable.measure(standardConstraints))
-            }
-        }
+        val vpHeight = viewportSize.height
+        val cullVertically = !isSingleLine && layoutResult != null && vpHeight > 0 && layoutResult.size.height > vpHeight
+        val measureScrollY = if (cullVertically) scrollState.value else 0
 
         val visualIndex = if (layoutResult != null) {
-            VisualTransform.buildIndex(state.textFieldState.text, state.spans)
+            val cached = painterHolder.visualIndex
+            if (cached != null &&
+                painterHolder.visualIndexSpansVersion == state.spansVersion &&
+                painterHolder.visualIndexRawTextLen == state.textFieldState.text.length
+            ) {
+                cached
+            } else {
+                VisualTransform.buildIndex(state.textFieldState.text, state.spans)
+            }
         } else null
+
+        var checkboxPlaceables: MutableList<Pair<MarkupStyleRange, androidx.compose.ui.layout.Placeable>>? = null
+        if (layoutResult != null && visualIndex != null) {
+            val textLen = layoutResult.layoutInput.text.length
+            val spans = state.spans
+            var checkboxOrdinal = 0
+            for (i in spans.indices) {
+                val span = spans[i]
+                val style = span.style
+                if (style !is MarkupStyle.CheckboxChecked && style !is MarkupStyle.CheckboxUnchecked) continue
+                val ordinal = checkboxOrdinal++
+                if (cullVertically && textLen > 0) {
+                    val visIdx = visualIndex.toVisual(span.start).coerceIn(0, textLen - 1)
+                    val line = layoutResult.getLineForOffset(visIdx)
+                    if (layoutResult.getLineBottom(line) < measureScrollY ||
+                        layoutResult.getLineTop(line) > measureScrollY + vpHeight
+                    ) {
+                        continue
+                    }
+                }
+                val key = "cb_$ordinal"
+                val measurables = subcompose(key) {
+                    InlineCheckbox(
+                        style = style,
+                        startIndex = span.start,
+                        state = state,
+                        textStyle = textStyle,
+                        checkboxStyle = checkboxStyle,
+                        interactive = enabled && !readOnly,
+                    )
+                }
+                for (m in measurables) {
+                    if (checkboxPlaceables == null) checkboxPlaceables = ArrayList()
+                    checkboxPlaceables.add(span to m.measure(standardConstraints))
+                }
+            }
+        }
 
         val codeChromeSlots = if (!isSingleLine && layoutResult != null && visualIndex != null) {
             subcomposeCodeBlockChrome(
@@ -399,11 +433,12 @@ internal fun InlineContentHost(
                 codeStyle = codeStyle,
                 interactions = currentInteractions.codeBlock,
                 fenceRevealByKey = fenceRevealByKey,
-                scrollX = scrollX,
-                scrollY = scrollY,
+                scrollY = measureScrollY,
+                viewportHeight = vpHeight,
+                cullVertically = cullVertically,
                 enabled = enabled,
                 readOnly = readOnly,
-                isVisible = ::isVisible,
+                isLineVisible = ::isLineVisible,
                 onCopyText = onCopyText,
             )
         } else emptyList()
@@ -427,15 +462,17 @@ internal fun InlineContentHost(
         val overlayMeasurables = if (activeRequest != null && activeHasOverlay && layoutResult != null) {
             subcompose("span_popover") {
                 Box(Modifier.fillMaxSize()) {
-                    val scope = remember(activeRequest, state.text, state.spans.toList(), hostCoordinates) {
+                    val sx = if (isSingleLine) scrollState.value else 0
+                    val sy = if (isSingleLine) 0 else scrollState.value
+                    val scope = remember(activeRequest, state.text, state.spansVersion, hostCoordinates) {
                         val tap = textSpaceTap?.takeIf { it.first == activeRequest.span }?.second
-                            ?.let { Offset(it.x - scrollX, it.y - scrollY) }
+                            ?.let { Offset(it.x - sx, it.y - sy) }
                         val anchor = SpanHitTester.computeAnchorForSpan(
                             span = activeRequest.span,
                             hitOffset = activeRequest.hitOffset,
                             layoutResult = layoutResult,
-                            scrollX = scrollX,
-                            scrollY = scrollY,
+                            scrollX = sx,
+                            scrollY = sy,
                             state = state,
                             hostCoordinates = hostCoordinates,
                             tapOffset = tap,
@@ -459,13 +496,15 @@ internal fun InlineContentHost(
         val hoverMeasurables = if (hoverState != null && layoutResult != null) {
             subcompose("span_hover") {
                 Box(Modifier.fillMaxSize()) {
-                    val scope = remember(hoverState, state.text, state.spans.toList(), hostCoordinates) {
+                    val sx = if (isSingleLine) scrollState.value else 0
+                    val sy = if (isSingleLine) 0 else scrollState.value
+                    val scope = remember(hoverState, state.text, state.spansVersion, hostCoordinates) {
                         val anchor = SpanHitTester.computeAnchorForSpan(
                             span = hoverState.span,
                             hitOffset = hoverState.hitOffset,
                             layoutResult = layoutResult,
-                            scrollX = scrollX,
-                            scrollY = scrollY,
+                            scrollX = sx,
+                            scrollY = sy,
                             state = state,
                             hostCoordinates = hostCoordinates,
                             tapOffset = hoverState.anchor.tapOffset,
@@ -494,9 +533,11 @@ internal fun InlineContentHost(
             contentPlaceable.placeRelative(0, 0)
 
             if (layoutResult != null && visualIndex != null) {
+                val scrollX = if (isSingleLine) scrollState.value else 0
+                val scrollY = if (isSingleLine) 0 else scrollState.value
                 val textLen = layoutResult.layoutInput.text.length
 
-                checkboxPlaceables.forEach { (span, placeable) ->
+                checkboxPlaceables?.forEach { (span, placeable) ->
                     if (textLen == 0) return@forEach
                     val transformedIndex = visualIndex.toVisual(span.start).coerceIn(0, textLen - 1)
                     val boundingBox = layoutResult.getBoundingBox(transformedIndex)
@@ -522,7 +563,7 @@ internal fun InlineContentHost(
                 }
 
                 for (slot in codeChromeSlots) {
-                    slot.placeable.place(slot.x, slot.y)
+                    slot.placeable.place(slot.x - scrollX, slot.y - scrollY)
                 }
 
                 if (triggerState != null && triggerPopupContent != null && textLen > 0) {

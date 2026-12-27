@@ -17,12 +17,30 @@ internal object MarkdownProcessor {
             MarkdownProcessor.mapRawToClean(rawOffset, rawDeletions, cleanText.length)
     }
 
+    data class IncrementalResult(
+        val replaceStart: Int,
+        val replaceEnd: Int,
+        val replacementText: String,
+        val cleanLength: Int,
+        val newSpans: List<MarkupStyleRange>,
+        val newCursorPosition: Int,
+        val explicitlyClosedStyles: Set<MarkupStyle> = emptySet(),
+        val rawDeletions: List<IntRange> = emptyList(),
+    )
+
     fun process(
         rawText: String,
         cursorPosition: Int = 0,
         triggerConfigs: List<TriggerConfig> = emptyList(),
         parseRange: IntRange? = null,
     ): ProcessResult? = JetBrainsMarkdownEngine.process(rawText, cursorPosition, triggerConfigs, parseRange)
+
+    fun processIncremental(
+        rawText: CharSequence,
+        cursorPosition: Int = 0,
+        triggerConfigs: List<TriggerConfig> = emptyList(),
+        parseRange: IntRange? = null,
+    ): IncrementalResult? = JetBrainsMarkdownEngine.processIncremental(rawText, cursorPosition, triggerConfigs, parseRange)
 
     internal class DeletionMapper(deletions: List<IntRange>) {
         private val size = deletions.size

@@ -51,6 +51,71 @@ internal class PlacedCodeSlot(
     val y: Int,
 )
 
+internal data class RevealState(
+    val fenceReveals: Map<Pair<Int, Int>, Pair<Boolean, Boolean>>,
+    val revealedHorizontalRules: Set<Pair<Int, Int>>,
+) {
+    companion object {
+        val Empty = RevealState(emptyMap(), emptySet())
+    }
+}
+
+/**
+ * Single-pass reveal computation with lazy [HyphenTextState.selection] read so docs without
+ * revealable code fences or horizontal rules never subscribe to cursor changes.
+ */
+internal fun computeRevealState(
+    state: HyphenTextState,
+    showLanguagePicker: Boolean,
+    isSingleLine: Boolean,
+    includeHorizontalRules: Boolean,
+): RevealState {
+    if (isSingleLine || (!showLanguagePicker && !includeHorizontalRules)) return RevealState.Empty
+    val spans = state.spans
+    var selLoaded = false
+    var selMin = -1
+    var selMax = -1
+    fun ensureSelection() {
+        if (!selLoaded) {
+            val sel = state.selection
+            selMin = minOf(sel.start, sel.end)
+            selMax = maxOf(sel.start, sel.end)
+            selLoaded = true
+        }
+    }
+    var fences: HashMap<Pair<Int, Int>, Pair<Boolean, Boolean>>? = null
+    var hrs: HashSet<Pair<Int, Int>>? = null
+    for (i in spans.indices) {
+        val span = spans[i]
+        val pt = span.style as? MarkupStyle.Passthrough ?: continue
+        when (classifyPassthrough(pt.rawMarkdown)) {
+            PassthroughKind.CodeFence -> {
+                if (!showLanguagePicker) continue
+                val info = CodeFenceUtils.parseOpening(pt.rawMarkdown) ?: continue
+                if (!CodeFenceUtils.shouldHideFence(info, true, isSingleLine = false)) continue
+                ensureSelection()
+                val openRev = CodeFenceUtils.isOpeningLineTouched(span.start, info, selMin, selMax)
+                val closeRev = CodeFenceUtils.isClosingLineTouched(span.start, span.end, info, selMin, selMax)
+                if (openRev || closeRev) {
+                    val map = fences ?: HashMap<Pair<Int, Int>, Pair<Boolean, Boolean>>().also { fences = it }
+                    map[span.start to span.end] = openRev to closeRev
+                }
+            }
+            PassthroughKind.HorizontalRule -> {
+                if (!includeHorizontalRules) continue
+                ensureSelection()
+                if (selMax >= span.start && selMin <= span.end) {
+                    val set = hrs ?: HashSet<Pair<Int, Int>>().also { hrs = it }
+                    set.add(span.start to span.end)
+                }
+            }
+            else -> {}
+        }
+    }
+    return if (fences == null && hrs == null) RevealState.Empty
+    else RevealState(fences ?: emptyMap(), hrs ?: emptySet())
+}
+
 /**
  * Computes which closed code fences currently have their opening or closing line touched by the selection.
  * Called inside `derivedStateOf` outside `SubcomposeLayout` so normal cursor movement inside prose
@@ -60,28 +125,26 @@ internal fun computeFenceRevealMap(
     state: HyphenTextState,
     showLanguagePicker: Boolean,
     isSingleLine: Boolean,
-): Map<Pair<Int, Int>, Pair<Boolean, Boolean>> {
-    if (isSingleLine || !showLanguagePicker) return emptyMap()
-    val sel = state.selection
-    val selMin = minOf(sel.start, sel.end)
-    val selMax = maxOf(sel.start, sel.end)
-    val result = HashMap<Pair<Int, Int>, Pair<Boolean, Boolean>>()
-    for (span in state.spans) {
-        val pt = span.style as? MarkupStyle.Passthrough ?: continue
-        if (classifyPassthrough(pt.rawMarkdown) != PassthroughKind.CodeFence) continue
-        val info = CodeFenceUtils.parseOpening(pt.rawMarkdown) ?: continue
-        if (!CodeFenceUtils.shouldHideFence(info, showLanguagePicker, isSingleLine = false)) continue
-        val openRev = CodeFenceUtils.isOpeningLineTouched(span.start, info, selMin, selMax)
-        val closeRev = CodeFenceUtils.isClosingLineTouched(span.start, span.end, info, selMin, selMax)
-        if (openRev || closeRev) result[span.start to span.end] = openRev to closeRev
-    }
-    return result
+): Map<Pair<Int, Int>, Pair<Boolean, Boolean>> = computeRevealState(
+    state = state,
+    showLanguagePicker = showLanguagePicker,
+    isSingleLine = isSingleLine,
+    includeHorizontalRules = false,
+).fenceReveals
+
+private val DefaultCodeHeaderEnd: @Composable (CodeBlockScope) -> Unit = {
+    CodeLanguagePicker(it, Modifier.padding(top = 4.dp, end = 4.dp))
+}
+
+private val DefaultCodeFooterEnd: @Composable (CodeBlockScope) -> Unit = {
+    CodeCopyButton(it, Modifier.padding(bottom = 4.dp, end = 4.dp))
 }
 
 /**
  * Subcomposes and places guarded header/footer slots for visible code fences.
  * Each slot is constrained to `maxHeight = lineHeightPx` with `clipToBounds()`, and only the tight
  * start/end boxes are placed so clicks in the empty middle gap pass straight through to `BasicTextField`.
+ * Returned [PlacedCodeSlot] coordinates are in un-scrolled text-space; subtract scroll at placement time.
  */
 internal fun SubcomposeMeasureScope.subcomposeCodeBlockChrome(
     state: HyphenTextState,
@@ -90,11 +153,12 @@ internal fun SubcomposeMeasureScope.subcomposeCodeBlockChrome(
     codeStyle: CodeStyles,
     interactions: CodeBlockInteractions,
     fenceRevealByKey: Map<Pair<Int, Int>, Pair<Boolean, Boolean>>,
-    scrollX: Int,
     scrollY: Int,
+    viewportHeight: Int,
+    cullVertically: Boolean,
     enabled: Boolean,
     readOnly: Boolean,
-    isVisible: (MarkupStyleRange, Int) -> Boolean,
+    isLineVisible: (lineTop: Float, lineBottom: Float) -> Boolean,
     onCopyText: (String, String) -> Unit,
 ): List<PlacedCodeSlot> {
     val textLen = layoutResult.layoutInput.text.length
@@ -110,12 +174,12 @@ internal fun SubcomposeMeasureScope.subcomposeCodeBlockChrome(
     val hasCard = codeStyle.blockBackground != Color.Transparent
     val cardHPadPx = if (hasCard) CodeCardHorizontalPadding.roundToPx() else 0
     val cardVPadPx = if (hasCard) CodeCardVerticalPadding.roundToPx() else 0
-    val placed = mutableListOf<PlacedCodeSlot>()
+    var placed: MutableList<PlacedCodeSlot>? = null
 
     fun measureSlot(
         key: String,
-        span: MarkupStyleRange,
-        anchorOffset: Int,
+        lineTop: Float,
+        lineBottom: Float,
         maxWidth: Int,
         maxHeight: Int,
         scope: CodeBlockScope,
@@ -123,8 +187,8 @@ internal fun SubcomposeMeasureScope.subcomposeCodeBlockChrome(
     ): Placeable? {
         if (content == null || maxWidth <= 0) return null
         val measurables = subcompose(key) {
-            val visible by remember(span, anchorOffset, state) {
-                derivedStateOf { isVisible(span, anchorOffset) }
+            val visible by remember(lineTop, lineBottom) {
+                derivedStateOf { isLineVisible(lineTop, lineBottom) }
             }
             Box(Modifier.clipToBounds()) {
                 CompositionLocalProvider(LocalCodeSlotVisible provides visible) {
@@ -152,10 +216,18 @@ internal fun SubcomposeMeasureScope.subcomposeCodeBlockChrome(
         if (startContent == null && endContent == null) return
         val visOffset = visualIndex.toVisual(anchorOffset).coerceIn(0, textLen - 1)
         val line = layoutResult.getLineForOffset(visOffset)
-        val lineTop = layoutResult.getLineTop(line).roundToInt()
-        val lineBottom = layoutResult.getLineBottom(line).roundToInt()
+        val lineTopFloat = layoutResult.getLineTop(line)
+        val lineBottomFloat = layoutResult.getLineBottom(line)
+        val lineTop = lineTopFloat.roundToInt()
+        val lineBottom = lineBottomFloat.roundToInt()
         val lineHeightPx = (lineBottom - lineTop).coerceAtLeast(0)
         if (lineHeightPx <= 0) return
+
+        val paddedTop = lineTopFloat - cardVPadPx
+        val paddedBottom = lineBottomFloat + cardVPadPx
+        if (cullVertically && (paddedBottom < scrollY || paddedTop > scrollY + viewportHeight)) {
+            return
+        }
 
         val endMaxHeightPx = lineHeightPx + cardVPadPx
         fun buildScope(maxHeightPx: Int) = CodeBlockScope(
@@ -178,7 +250,7 @@ internal fun SubcomposeMeasureScope.subcomposeCodeBlockChrome(
 
         val isRtl = layoutResult.getParagraphDirection(visOffset) == ResolvedTextDirection.Rtl
         val startPlaceable = if (!lineRevealed) {
-            measureSlot("${keyPrefix}_s", span, anchorOffset, layoutWidth, lineHeightPx, buildScope(lineHeightPx), startContent)
+            measureSlot("${keyPrefix}_s", paddedTop, paddedBottom, layoutWidth, lineHeightPx, buildScope(lineHeightPx), startContent)
         } else null
         val reservedPx = if (lineRevealed) {
             (layoutResult.getLineRight(line) - layoutResult.getLineLeft(line)).roundToInt().coerceAtLeast(0)
@@ -187,56 +259,57 @@ internal fun SubcomposeMeasureScope.subcomposeCodeBlockChrome(
         }
         val endPlaceable = measureSlot(
             "${keyPrefix}_e",
-            span,
-            anchorOffset,
+            paddedTop,
+            paddedBottom,
             endSlotMaxWidth(layoutWidth + cardHPadPx, reservedPx, gapPx),
             endMaxHeightPx,
             buildScope(endMaxHeightPx),
             endContent,
         )
 
-        startPlaceable?.let {
-            val sx = if (isRtl) (layoutWidth - it.width).coerceAtLeast(0) else 0
-            placed += PlacedCodeSlot(it, sx - scrollX, lineTop + (lineHeightPx - it.height) / 2 - scrollY)
+        if (startPlaceable != null) {
+            val sx = if (isRtl) (layoutWidth - startPlaceable.width).coerceAtLeast(0) else 0
+            val list = placed ?: ArrayList<PlacedCodeSlot>().also { placed = it }
+            list.add(PlacedCodeSlot(startPlaceable, sx, lineTop + (lineHeightPx - startPlaceable.height) / 2))
         }
-        endPlaceable?.let {
-            val ex = if (isRtl) -cardHPadPx else layoutWidth + cardHPadPx - it.width
+        if (endPlaceable != null) {
+            val ex = if (isRtl) -cardHPadPx else layoutWidth + cardHPadPx - endPlaceable.width
             val ey = if (isHeader) {
                 lineTop - cardVPadPx
             } else {
-                lineBottom + cardVPadPx - it.height
+                lineBottom + cardVPadPx - endPlaceable.height
             }
-            placed += PlacedCodeSlot(it, ex - scrollX, ey - scrollY)
+            val list = placed ?: ArrayList<PlacedCodeSlot>().also { placed = it }
+            list.add(PlacedCodeSlot(endPlaceable, ex, ey))
         }
     }
 
+    val headerEnd = interactions.headerEnd ?: if (codeStyle.showLanguagePicker) DefaultCodeHeaderEnd else null
+    val baseFooterEnd = interactions.footerEnd ?: if (codeStyle.showCopyButton) DefaultCodeFooterEnd else null
+    var fenceOrdinal = 0
     for (span in state.spans) {
         val passthrough = span.style as? MarkupStyle.Passthrough ?: continue
         if (classifyPassthrough(passthrough.rawMarkdown) != PassthroughKind.CodeFence) continue
+        val ordinal = fenceOrdinal++
         val info = CodeFenceUtils.parseOpening(passthrough.rawMarkdown) ?: continue
         val body = CodeFenceUtils.extractBody(passthrough.rawMarkdown, info)
         val hideMarkers = CodeFenceUtils.shouldHideFence(info, codeStyle.showLanguagePicker, isSingleLine = false)
-        val reveal = fenceRevealByKey[span.start to span.end] ?: (false to false)
-        val openRevealed = !hideMarkers || reveal.first
-        val closeRevealed = !hideMarkers || reveal.second
+        val reveal = fenceRevealByKey[span.start to span.end]
+        val openRevealed = !hideMarkers || (reveal?.first == true)
+        val closeRevealed = !hideMarkers || (reveal?.second == true)
 
-        val headerEnd = interactions.headerEnd ?: if (codeStyle.showLanguagePicker) {
-            { CodeLanguagePicker(it, Modifier.padding(top = 4.dp, end = 4.dp)) }
-        } else null
         placeLine(
-            "cb_h_${span.start}_${span.end}", span, span.start, info, passthrough.rawMarkdown, body,
+            "cb_h_$ordinal", span, span.start, info, passthrough.rawMarkdown, body,
             openRevealed, closeRevealed, openRevealed, true, interactions.headerStart, headerEnd,
         )
 
         val closeRel = info.closingLineStart ?: continue
-        val footerEnd = interactions.footerEnd ?: if (codeStyle.showCopyButton && body.isNotEmpty()) {
-            { CodeCopyButton(it, Modifier.padding(bottom = 4.dp, end = 4.dp)) }
-        } else null
+        val footerEnd = if (interactions.footerEnd != null || body.isNotEmpty()) baseFooterEnd else null
         placeLine(
-            "cb_f_${span.start}_${span.end}", span, span.start + closeRel, info, passthrough.rawMarkdown, body,
+            "cb_f_$ordinal", span, span.start + closeRel, info, passthrough.rawMarkdown, body,
             openRevealed, closeRevealed, closeRevealed, false, interactions.footerStart, footerEnd,
         )
     }
 
-    return placed
+    return placed ?: emptyList()
 }

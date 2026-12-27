@@ -6,6 +6,7 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.insert
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
@@ -95,6 +96,8 @@ class HyphenTextState(
     val selection: TextRange get() = textFieldState.selection
 
     internal val _spans = mutableStateListOf<MarkupStyleRange>()
+    internal var spansVersion by mutableIntStateOf(0)
+        private set
 
     /**
      * The active list of [MarkupStyleRange] entries describing all inline and block
@@ -398,7 +401,7 @@ class HyphenTextState(
     }
 
     private fun resolvedSelection(): Pair<Int, Int> =
-        selectionManager.resolve(selection, text.length)
+        selectionManager.resolve(selection, textFieldState.text.length)
 
     // -------------------------------------------------------------------------
     // Input processing
@@ -424,8 +427,8 @@ class HyphenTextState(
     fun processInput(buffer: TextFieldBuffer) {
         if (isUndoingOrRedoing) return
 
-        val previousText = textFieldState.text.toString()
-        var newText = buffer.asCharSequence().toString()
+        val previousText: CharSequence = textFieldState.text
+        var newText: CharSequence = buffer.asCharSequence()
 
         var rawLengthDifference = newText.length - previousText.length
         var cursorPosition = buffer.selection.start
@@ -437,61 +440,61 @@ class HyphenTextState(
 
         val isNewlineInsertion = if (rawLengthDifference > 0) {
             val start = (cursorPosition - rawLengthDifference).coerceAtLeast(0)
-            newText.substring(start, cursorPosition).contains('\n')
+            containsChar(newText, '\n', start, cursorPosition.coerceAtMost(newText.length))
         } else false
 
         val insertedChar = if (rawLengthDifference == 1 && cursorPosition > 0) newText[cursorPosition - 1] else null
         val isSpaceInsertion = !isNewlineInsertion && cursorPosition > 0 && newText[cursorPosition - 1] == ' '
         val isLikelyComposing = insertedChar != null && insertedChar.code > 0x7F
 
-        var cleanedText = newText
-        var modified = false
-
         val scanStart: Int
         val scanEnd: Int
         if (kotlin.math.abs(rawLengthDifference) > 1) {
             val editStart = if (rawLengthDifference > 0) cursorPosition - rawLengthDifference else cursorPosition
-            scanStart = cleanedText.lastIndexOf('\n', (editStart - 1).coerceAtLeast(0)).let { if (it == -1) 0 else it + 1 }
+            scanStart = newText.lastIndexOf('\n', (editStart - 1).coerceAtLeast(0)).let { if (it == -1) 0 else it + 1 }
             val editEnd = if (rawLengthDifference > 0) cursorPosition else cursorPosition - rawLengthDifference
-            scanEnd = cleanedText.indexOf('\n', editEnd.coerceAtMost(cleanedText.length)).let { if (it == -1) cleanedText.length else it }
+            scanEnd = newText.indexOf('\n', editEnd.coerceAtMost(newText.length)).let { if (it == -1) newText.length else it }
         } else {
-            scanStart = cleanedText.lastIndexOf('\n', (cursorPosition - 1).coerceAtLeast(0)).let { if (it == -1) 0 else it + 1 }
-            scanEnd = cleanedText.indexOf('\n', cursorPosition).let { if (it == -1) cleanedText.length else it }
+            scanStart = newText.lastIndexOf('\n', (cursorPosition - 1).coerceAtLeast(0)).let { if (it == -1) 0 else it + 1 }
+            scanEnd = newText.indexOf('\n', cursorPosition).let { if (it == -1) newText.length else it }
         }
 
+        var modified = false
+        val savedSelection = buffer.selection
         if (!isSpaceInsertion) {
-            for (i in scanStart until scanEnd.coerceAtMost(cleanedText.length)) {
-                if (cleanedText[i] == '\u00A0') {
-                    val isStillAtLineEnd = i + 1 == cleanedText.length || cleanedText[i + 1] == '\n'
+            val safeScanEnd = scanEnd.coerceAtMost(newText.length)
+            for (i in safeScanEnd - 1 downTo scanStart) {
+                val ch = newText[i]
+                if (ch == '\u00A0') {
+                    val isStillAtLineEnd = i + 1 == newText.length || newText[i + 1] == '\n'
                     if (!isStillAtLineEnd) {
-                        cleanedText = cleanedText.substring(0, i) + ' ' + cleanedText.substring(i + 1)
+                        buffer.replace(i, i + 1, " ")
                         modified = true
                     }
-                } else if (cleanedText[i] == ' ' && isNewlineInsertion) {
-                    val isAtLineEnd = i + 1 == cleanedText.length || cleanedText[i + 1] == '\n'
+                } else if (ch == ' ' && isNewlineInsertion) {
+                    val isAtLineEnd = i + 1 == newText.length || newText[i + 1] == '\n'
                     if (isAtLineEnd) {
-                        cleanedText = cleanedText.substring(0, i) + '\u00A0' + cleanedText.substring(i + 1)
+                        buffer.replace(i, i + 1, "\u00A0")
                         modified = true
                     }
                 }
             }
         }
 
-        if (cleanedText.indexOf('\r') != -1) {
-            cleanedText = normalizeLineEndings(cleanedText)
+        if (buffer.asCharSequence().indexOf('\r') != -1) {
+            val cleanedText = normalizeLineEndings(buffer.asCharSequence().toString())
+            buffer.replace(0, buffer.length, cleanedText)
             modified = true
         }
 
         if (modified) {
-            val savedSelection = buffer.selection
-            buffer.replace(0, buffer.length, cleanedText)
             buffer.selection = savedSelection.let { sel ->
                 TextRange(
-                    sel.start.coerceIn(0, cleanedText.length),
-                    sel.end.coerceIn(0, cleanedText.length)
+                    sel.start.coerceIn(0, buffer.length),
+                    sel.end.coerceIn(0, buffer.length)
                 )
             }
-            newText = cleanedText
+            newText = buffer.asCharSequence()
             rawLengthDifference = newText.length - previousText.length
             cursorPosition = buffer.selection.start
             changeOrigin = SpanManager.resolveChangeOrigin(
@@ -501,25 +504,30 @@ class HyphenTextState(
             )
         }
 
-        val mentionSpans = _spans.filter { it.style is MarkupStyle.Mention && it.style.id.isNotEmpty() }
-        if (mentionSpans.isNotEmpty() && previousText != newText && rawLengthDifference < 0) {
+        if (rawLengthDifference < 0 && !charsEqual(previousText, newText)) {
             val deleteStart = changeOrigin
             val deleteEnd = changeOrigin - rawLengthDifference
 
-            val modifiedMention = mentionSpans.find { mention ->
-                if (deleteStart <= mention.start && deleteEnd >= mention.end) {
-                    return@find false
+            var modifiedMention: MarkupStyleRange? = null
+            for (i in _spans.indices) {
+                val span = _spans[i]
+                val style = span.style
+                if (style is MarkupStyle.Mention && style.id.isNotEmpty()) {
+                    if (deleteStart <= span.start && deleteEnd >= span.end) continue
+                    if (deleteStart < span.end && deleteEnd > span.start) {
+                        modifiedMention = span
+                        break
+                    }
                 }
-                deleteStart < mention.end && deleteEnd > mention.start
             }
             if (modifiedMention != null && !isLikelyComposing) {
                 val effectiveStart = minOf(deleteStart, modifiedMention.start)
-                val effectiveEnd   = maxOf(deleteEnd,   modifiedMention.end)
+                val effectiveEnd = maxOf(deleteEnd, modifiedMention.end)
                 buffer.revertAllChanges()
                 buffer.replace(effectiveStart, effectiveEnd, "")
                 buffer.selection = TextRange(effectiveStart)
 
-                newText = buffer.asCharSequence().toString()
+                newText = buffer.asCharSequence()
                 rawLengthDifference = newText.length - previousText.length
                 cursorPosition = buffer.selection.start
                 changeOrigin = SpanManager.resolveChangeOrigin(
@@ -530,12 +538,14 @@ class HyphenTextState(
             }
         }
 
-        if (previousText == newText) {
+        if (charsEqual(previousText, newText)) {
             if (selection != buffer.selection && isFocused) {
                 clearPendingOverrides()
             }
             return
         }
+
+        _cachedMarkdown = null
 
         val isPasting = rawLengthDifference > 1 || rawLengthDifference < -1
         val isWordBoundary = isNewlineInsertion || when {
@@ -562,11 +572,11 @@ class HyphenTextState(
             !selection.collapsed -> {
                 val selStart = minOf(selection.start, selection.end).coerceIn(0, previousText.length)
                 val selEnd = maxOf(selection.start, selection.end).coerceIn(selStart, previousText.length)
-                (selStart until selEnd).any { previousText[it] == '\n' }
+                containsChar(previousText, '\n', selStart, selEnd)
             }
             rawLengthDifference < 0 -> {
                 val deleteEnd = (changeOrigin - rawLengthDifference).coerceAtMost(previousText.length)
-                (changeOrigin until deleteEnd).any { previousText[it] == '\n' }
+                containsChar(previousText, '\n', changeOrigin, deleteEnd)
             }
             else -> false
         }
@@ -593,8 +603,6 @@ class HyphenTextState(
                         newText = newText,
                         changeOrigin = changeOrigin,
                         rawLengthDifference = rawLengthDifference,
-                        isNewlineInsertion = isNewlineInsertion,
-                        deletedNewlines = deletedNewlines,
                     )
             }
             if (fenceIdx != -1) {
@@ -617,17 +625,7 @@ class HyphenTextState(
             pendingOverrides = pendingOverrides.filterKeys { it !in StyleSets.allHeadings }
         }
 
-        val availableInlineStyles = StyleSets.allInline
-        val activeInlineStyles = availableInlineStyles.filter { style ->
-            val hasStyleAtCursor = when {
-                isNewlineInsertion -> {
-                    val (selStart, _) = resolvedSelection()
-                    _spans.any { it.style == style && selStart > it.start && selStart < it.end }
-                }
-                else -> hasStyle(style)
-            }
-            hasStyleAtCursor && (style !in StyleSets.allHeadings || pendingOverrides[style] == true)
-        }
+        val activeInlineStyles = collectActiveInlineStyles(isNewlineInsertion)
 
         val parseRange: IntRange? = SmartParseRange.compute(
             previousText = previousText,
@@ -648,13 +646,14 @@ class HyphenTextState(
             }
         }.orEmpty()
 
-        val markdownResult = MarkdownProcessor.process(newText, cursorPosition, triggerConfigs, parseRange)
+        val markdownResult = MarkdownProcessor.processIncremental(newText, cursorPosition, triggerConfigs, parseRange)
         var updatedSpans: List<MarkupStyleRange>
 
         if (markdownResult != null) {
             val rangeEnd = if (parseRange != null) {
                 if (parseRange.isEmpty()) parseRange.first else parseRange.last + 1
             } else 0
+            val cleanLen = markdownResult.cleanLength
 
             val baseSpansForMerge: List<MarkupStyleRange> = safeSpans.filterNot { span ->
                 BlockStyleManager.isBlockStyle(span.style) ||
@@ -675,14 +674,13 @@ class HyphenTextState(
 
             var baseSpans = if (markdownResult.rawDeletions.isNotEmpty()) {
                 val deletionMapper = MarkdownProcessor.DeletionMapper(markdownResult.rawDeletions)
-                val cleanLen = markdownResult.cleanText.length
                 shiftedToNewText.mapNotNull { span ->
                     val mappedStart = deletionMapper.map(span.start, cleanLen)
                     val mappedEnd = deletionMapper.map(span.end, cleanLen)
                     if (mappedStart < mappedEnd) span.copy(start = mappedStart, end = mappedEnd) else null
                 }
             } else {
-                val parseDelta = markdownResult.cleanText.length - newText.length
+                val parseDelta = cleanLen - newText.length
                 val shiftPoint = if (parseRange != null) rangeEnd else changeOrigin
                 SpanManager.shiftSpans(shiftedToNewText, shiftPoint, parseDelta)
             }
@@ -704,16 +702,27 @@ class HyphenTextState(
                 }
             }
 
+            if (markdownResult.rawDeletions.isNotEmpty() ||
+                !sliceEquals(buffer.asCharSequence(), markdownResult.replaceStart, markdownResult.replaceEnd, markdownResult.replacementText)
+            ) {
+                buffer.replace(markdownResult.replaceStart, markdownResult.replaceEnd, markdownResult.replacementText)
+            }
+            val clampedCursor = markdownResult.newCursorPosition.coerceIn(0, buffer.length)
+            if (!buffer.selection.collapsed || buffer.selection.start != clampedCursor) {
+                buffer.selection = TextRange(clampedCursor)
+            }
+            val patchedText = buffer.asCharSequence()
+
             var finalSpans: List<MarkupStyleRange>
             var updatedTriggerState: TriggerState? = null
             activeTrigger?.let { trigger ->
-                val cleanLengthDifference = markdownResult.cleanText.length - newText.length
+                val cleanLengthDifference = cleanLen - newText.length
                 val shiftedStart = if (trigger.startIndex >= changeOrigin) {
                     trigger.startIndex + cleanLengthDifference
                 } else trigger.startIndex
 
-                val safeStart = shiftedStart.coerceIn(0, markdownResult.cleanText.length)
-                val safeEnd = markdownResult.newCursorPosition.coerceIn(safeStart, markdownResult.cleanText.length)
+                val safeStart = shiftedStart.coerceIn(0, patchedText.length)
+                val safeEnd = markdownResult.newCursorPosition.coerceIn(safeStart, patchedText.length)
 
                 val cleanedBaseSpans = inlineBaseSpans.filterNot { it.style is MarkupStyle.Mention && it.style.id.isEmpty() }
 
@@ -724,7 +733,7 @@ class HyphenTextState(
                 if (parsedMentionAtTrigger) {
                     finalSpans = SpanManager.mergeSpans(cleanedBaseSpans, filteredNewSpans)
                 } else {
-                    val triggerText = markdownResult.cleanText.substring(safeStart, safeEnd)
+                    val triggerText = patchedText.substring(safeStart, safeEnd)
                     val triggerSpan = MarkupStyleRange(
                         style = MarkupStyle.Mention(
                             display = triggerText,
@@ -754,10 +763,6 @@ class HyphenTextState(
             }
 
             updatedSpans = finalSpans
-
-            buffer.replace(0, buffer.length, markdownResult.cleanText)
-            buffer.selection =
-                TextRange(markdownResult.newCursorPosition.coerceIn(0, buffer.length))
 
             val stylesJustClosed = markdownResult.explicitlyClosedStyles
 
@@ -1133,6 +1138,39 @@ class HyphenTextState(
     }
 
     /**
+     * Inserts a horizontal rule (`---`) at the current selection, ensuring a preceding blank line
+     * when needed so CommonMark does not parse it as a Setext heading, and places the cursor on
+     * the following line.
+     */
+    fun insertHorizontalRule() {
+        saveSnapshot(force = true)
+        clearPendingOverrides()
+        updateActiveTrigger(null)
+
+        val (selStart, selEnd) = resolvedSelection()
+        val rawText = textFieldState.text
+        val prefix = when {
+            selStart == 0 -> ""
+            rawText[selStart - 1] == '\n' -> {
+                val prevLineStart = BlockStyleManager.lineStartAt(rawText, selStart - 1)
+                val prevLineBlank = (prevLineStart until (selStart - 1)).all {
+                    rawText[it] == ' ' || rawText[it] == '\t'
+                }
+                if (prevLineBlank) "" else "\n"
+            }
+            else -> "\n\n"
+        }
+        val inserted = "$prefix---\n"
+
+        textFieldState.edit {
+            replace(selStart, selEnd, inserted)
+            selection = TextRange(selStart + inserted.length)
+            processInput(this)
+        }
+        selectionManager.clear()
+    }
+
+    /**
      * Wraps the selected line(s) in a fenced code block, or unwraps the enclosing
      * code block when the selection is already inside one.
      */
@@ -1308,7 +1346,7 @@ class HyphenTextState(
      */
     fun hasStyle(style: MarkupStyle): Boolean {
         if (BlockStyleManager.isBlockStyle(style)) {
-            return BlockStyleManager.hasBlockStyle(text, selection, style)
+            return BlockStyleManager.hasBlockStyle(textFieldState.text, selection, style)
         }
         
         if (style is MarkupStyle.Link && style.url.isEmpty()) {
@@ -1324,8 +1362,9 @@ class HyphenTextState(
 
         if (style in StyleSets.allHeadings) {
             val (selStart, selEnd) = resolvedSelection()
-            val startLine = BlockStyleManager.lineStartAt(text, selStart)
-            val endLine = BlockStyleManager.lineEndAt(text, selEnd)
+            val rawText = textFieldState.text
+            val startLine = BlockStyleManager.lineStartAt(rawText, selStart)
+            val endLine = BlockStyleManager.lineEndAt(rawText, selEnd)
             return _spans.any { span ->
                 span.style == style && span.start <= startLine && span.end >= endLine
             }
@@ -1495,6 +1534,7 @@ class HyphenTextState(
 
 
     private fun updateActiveTrigger(buffer: TextFieldBuffer, changeOrigin: Int, rawLengthDifference: Int) {
+        if (triggerConfigs.isEmpty() && activeTrigger == null) return
         val next = TriggerScanner.resolveActiveTrigger(
             currentText = buffer.asCharSequence(),
             cursor = buffer.selection.start,
@@ -1603,8 +1643,92 @@ class HyphenTextState(
      */
     internal fun replaceSpans(newSpans: List<MarkupStyleRange>) {
         _cachedMarkdown = null
+        if (_spans.size == newSpans.size && spansEqual(_spans, newSpans)) {
+            return
+        }
         _spans.clear()
         _spans.addAll(newSpans)
+        spansVersion++
+    }
+
+    private fun spansEqual(a: List<MarkupStyleRange>, b: List<MarkupStyleRange>): Boolean {
+        for (i in a.indices) {
+            if (a[i] != b[i]) return false
+        }
+        return true
+    }
+
+    private fun collectActiveInlineStyles(isNewlineInsertion: Boolean): List<MarkupStyle> {
+        val overrides = pendingOverrides
+        val (selStart, selEnd) = resolvedSelection()
+        val isCollapsed = selStart == selEnd
+        val adjustedEnd = if (selEnd > selStart) selEnd - 1 else selEnd
+
+        val activeFromSpans = if (_spans.isEmpty()) {
+            emptySet()
+        } else {
+            var set: HashSet<MarkupStyle>? = null
+            for (i in _spans.indices) {
+                val span = _spans[i]
+                val style = span.style
+                if (style !in StyleSets.allInline) continue
+                val isHeading = style in StyleSets.allHeadings
+                if (isHeading && overrides[style] != true) continue
+                if (!isNewlineInsertion && !isHeading && overrides.containsKey(style)) continue
+                val covered = when {
+                    isNewlineInsertion -> selStart > span.start && selStart < span.end
+                    isCollapsed -> selStart > span.start && selStart <= span.end
+                    else -> span.start <= selStart && span.end > adjustedEnd
+                }
+                if (covered) {
+                    if (set == null) set = HashSet()
+                    set.add(style)
+                }
+            }
+            set ?: emptySet()
+        }
+
+        var result: MutableList<MarkupStyle>? = null
+        for (style in StyleSets.allInline) {
+            val isHeading = style in StyleSets.allHeadings
+            if (isHeading && overrides[style] != true) continue
+            val isActive = if (isNewlineInsertion) {
+                style in activeFromSpans
+            } else if (overrides.containsKey(style)) {
+                overrides[style] == true
+            } else {
+                style in activeFromSpans
+            }
+            if (isActive) {
+                if (result == null) result = ArrayList()
+                result.add(style)
+            }
+        }
+        return result ?: emptyList()
+    }
+
+    private fun charsEqual(a: CharSequence, b: CharSequence): Boolean {
+        val len = a.length
+        if (len != b.length) return false
+        for (i in 0 until len) {
+            if (a[i] != b[i]) return false
+        }
+        return true
+    }
+
+    private fun containsChar(text: CharSequence, target: Char, start: Int, end: Int): Boolean {
+        for (i in start until end) {
+            if (text[i] == target) return true
+        }
+        return false
+    }
+
+    private fun sliceEquals(text: CharSequence, start: Int, end: Int, other: String): Boolean {
+        if (end - start != other.length) return false
+        for (i in other.indices) {
+            if (text[start + i] != other[i]) return false
+        }
+        return true
     }
 
     internal fun saveSnapshot(force: Boolean = false) {

@@ -186,8 +186,8 @@ internal fun processMarkdownInput(
     state: HyphenTextState,
     buffer: TextFieldBuffer
 ) {
-    val previousText = state.text
-    val newText = buffer.asCharSequence().toString()
+    val previousText = state.textFieldState.text
+    val newText = buffer.asCharSequence()
 
     val cursorBefore = state.selection.start
     

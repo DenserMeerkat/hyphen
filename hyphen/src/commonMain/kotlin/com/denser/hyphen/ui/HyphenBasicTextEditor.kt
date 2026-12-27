@@ -142,22 +142,34 @@ fun HyphenBasicTextEditor(
         state.updateSelection(state.selection)
     }
 
-    var previousPlainText by remember(state) { mutableStateOf(state.text) }
-    var previousMarkdown by remember(state) { mutableStateOf(state.toMarkdown()) }
+    val currentOnTextChange by rememberUpdatedState(onTextChange)
+    val currentOnMarkdownChange by rememberUpdatedState(onMarkdownChange)
+    val observePlainText = onTextChange != null
+    val observeMarkdown = onMarkdownChange != null
 
-    LaunchedEffect(state, state.text) {
-        val current = state.text
-        if (current != previousPlainText) {
-            previousPlainText = current
-            onTextChange?.invoke(current)
+    LaunchedEffect(state, observePlainText) {
+        if (!observePlainText) return@LaunchedEffect
+        var previousPlainText = state.text
+        snapshotFlow { state.text }.collect { current ->
+            if (current != previousPlainText) {
+                previousPlainText = current
+                currentOnTextChange?.invoke(current)
+            }
         }
     }
 
-    LaunchedEffect(state, state.text, state.spans.toList()) {
-        val currentMarkdown = state.toMarkdown()
-        if (currentMarkdown != previousMarkdown) {
-            previousMarkdown = currentMarkdown
-            onMarkdownChange?.invoke(currentMarkdown)
+    LaunchedEffect(state, observeMarkdown) {
+        if (!observeMarkdown) return@LaunchedEffect
+        var previousMarkdown = state.toMarkdown()
+        snapshotFlow {
+            state.textFieldState.text
+            state.spansVersion
+            state.toMarkdown()
+        }.collect { currentMarkdown ->
+            if (currentMarkdown != previousMarkdown) {
+                previousMarkdown = currentMarkdown
+                currentOnMarkdownChange?.invoke(currentMarkdown)
+            }
         }
     }
 
@@ -191,6 +203,7 @@ fun HyphenBasicTextEditor(
             val hostContent = @Composable {
                 InlineContentHost(
                     state = state,
+                    painterHolder = painterHolder,
                     textLayoutResult = { textLayoutResult },
                     scrollState = scrollState,
                     isSingleLine = isSingleLine,

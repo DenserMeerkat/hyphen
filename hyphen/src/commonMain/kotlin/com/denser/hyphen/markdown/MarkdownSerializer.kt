@@ -51,8 +51,8 @@ object MarkdownSerializer {
             .filter { it.style is MarkupStyle.Passthrough }
             .sortedBy { it.start }
 
-        val builder = if (passthroughSpans.isEmpty()) {
-            StringBuilder(text)
+        val base: CharSequence = if (passthroughSpans.isEmpty()) {
+            text
         } else {
             val sb = StringBuilder(text.length)
             var pos = 0
@@ -142,26 +142,43 @@ object MarkdownSerializer {
             }
         }
 
+        if (insertions.isEmpty()) {
+            return if (base is String) base else base.toString()
+        }
+
         insertions.sortWith(Comparator { a, b ->
             if (a.index != b.index) {
-                b.index.compareTo(a.index)
+                a.index.compareTo(b.index)
             } else if (a.isClosing != b.isClosing) {
-                a.isClosing.compareTo(b.isClosing)
+                b.isClosing.compareTo(a.isClosing)
+            } else if (a.isClosing) {
+                b.priority.compareTo(a.priority)
             } else {
-                if (a.isClosing) {
-                    a.priority.compareTo(b.priority)
-                } else {
-                    b.priority.compareTo(a.priority)
-                }
+                a.priority.compareTo(b.priority)
             }
         })
 
-        for (insertion in insertions) {
-            val safeIndex = insertion.index.coerceIn(0, builder.length)
-            builder.insert(safeIndex, insertion.symbol)
+        var extraChars = 0
+        for (i in insertions.indices) {
+            extraChars += insertions[i].symbol.length
+        }
+        val baseLen = base.length
+        val out = StringBuilder(baseLen + extraChars)
+        var pos = 0
+        for (i in insertions.indices) {
+            val insertion = insertions[i]
+            val safeIndex = insertion.index.coerceIn(0, baseLen)
+            if (safeIndex > pos) {
+                out.appendRange(base, pos, safeIndex)
+                pos = safeIndex
+            }
+            out.append(insertion.symbol)
+        }
+        if (pos < baseLen) {
+            out.appendRange(base, pos, baseLen)
         }
 
-        return builder.toString()
+        return out.toString()
     }
 
     private fun inlineCodeFence(content: String): String {
