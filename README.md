@@ -105,7 +105,7 @@ Add the version and library entry to your version catalog:
 
 ```toml
 [versions]
-hyphen = "0.8.0-alpha01"
+hyphen = "0.8.1-alpha01"
 
 [libraries]
 hyphen = { group = "io.github.densermeerkat", name = "hyphen", version.ref = "hyphen" }
@@ -125,7 +125,7 @@ kotlin {
 }
 ```
 
-Or directly in `commonMain.dependencies`: `implementation("io.github.densermeerkat:hyphen:0.8.0-alpha01")`.
+Or directly in `commonMain.dependencies`: `implementation("io.github.densermeerkat:hyphen:0.8.1-alpha01")`.
 
 ## Quick Start
 

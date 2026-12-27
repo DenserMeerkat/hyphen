@@ -1,3 +1,14 @@
+## [0.8.1-alpha01] - 2026-12-27
+
+### ✨ Added
+* **External History API**: Added `HyphenSnapshot`, `historyEnabled`, `onCheckpoint`, `onUndo`, `onRedo`, `snapshot()`, `restore()`, and `clearHistory()` for host-managed global undo/redo stacks.
+* **Horizontal Rule Insertion**: Added `HyphenTextState.insertHorizontalRule()` with Setext H2 blank-line protection.
+
+### ⚡ Improved
+* **Large-Document Performance**: Reduced typing latency, allocation churn, and recomposition across code block chrome culling, inline content layout, span painters, visual transforms, incremental parsing, trigger scanning, and Markdown serialization.
+
+---
+
 ## [0.8.0-alpha01] - 2026-12-26
 
 ### ✨ Added
